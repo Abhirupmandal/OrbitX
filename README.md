@@ -3,7 +3,7 @@
 > A research-grade, open-source, self-organizing multi-agent intelligence operating
 > system for autonomous spacecraft and spacecraft constellations.
 
-**Project status: Milestone 0 — Phase 0.1 (Architecture Corrections). Documentation only. No implementation.**
+**Project status: Milestone 1 / Phase 3 complete (Deterministic Backend, Digital Twin, Telemetry & Event Intelligence); Phase 4A (Agentic Intelligence Architecture) design complete.**
 
 ## Research question
 
@@ -120,6 +120,20 @@ ORBIT_X/
 Design consequence: local models are limited to small/quantized (≤ ~4B params at Q4) with
 CPU fallback; PostgreSQL + simulation + agents must fit a modest memory budget. Cloud
 infrastructure stays optional. See [`docs/TECHNOLOGY_DECISIONS.md`](docs/TECHNOLOGY_DECISIONS.md#hardware-constraints).
+
+## Quickstart (Backend)
+
+Requires Python 3.12+. From `backend/`:
+
+```bash
+pip install -e ".[dev]"
+python -m ruff check app tests alembic
+python -m pytest -q
+python -m alembic upgrade head
+python -m uvicorn app.api.main:app --reload --port 8000
+```
+
+Interactive API docs are served at `http://127.0.0.1:8000/docs`.
 
 ## License
 

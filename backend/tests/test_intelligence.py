@@ -37,6 +37,7 @@ from app.domain.enums import (
     TelemetryQuality,
 )
 from app.domain.telemetry import TelemetryRecord
+from app.intelligence import scenarios
 from app.intelligence.anomaly import detectors
 from app.intelligence.anomaly.engine import AnomalyEngine, derive_evidence
 from app.intelligence.benchmark import build_benchmark_record
