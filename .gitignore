@@ -1,0 +1,49 @@
+# --- Environment & secrets (never commit) ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+dist/
+build/
+
+# --- Node / frontend ---
+node_modules/
+.next/
+out/
+npm-debug.log*
+
+# --- Local model / data artifacts (can be large) ---
+models/
+data/raw/
+*.ckpt
+*.safetensors
+*.bin
+
+# --- Experiment / telemetry outputs (regenerable) ---
+experiments/runs/
+logs/
+*.sqlite
+*.db
+
+# --- Editors / OS ---
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# --- IDE agent scratch ---
+*.tmp

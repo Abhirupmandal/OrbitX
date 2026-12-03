@@ -1,0 +1,54 @@
+name: CI
+
+# Runs on every push and pull request to any branch. Local-first and free:
+# uses only GitHub-hosted runners, the Python standard toolchain, and the
+# project's declared dependencies (no paid APIs, no LLM/cloud services).
+on:
+  push:
+  pull_request:
+
+jobs:
+  backend:
+    name: Backend (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+
+      - name: Install project + dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install ".[dev]"
+
+      - name: Lint (ruff)
+        run: python -m ruff check app tests alembic
+
+      - name: Run test suite (pytest)
+        run: python -m pytest -q
+
+      - name: Verify fresh database migrates to head (alembic)
+        # Use a clean SQLite file so the migration (not the pre-existing
+        # create_all schema) is exercised, exactly like a fresh checkout.
+        env:
+          ORBITX_DATABASE_URL: sqlite:///./_ci_migrate.db
+        run: |
+          python -m alembic upgrade head
+          python -m alembic check
+
+      - name: Audit dependencies for known vulnerabilities (pip-audit)
+        # Audits only the packages installed in this job (the project's own
+        # dependencies + toolchain), not unrelated global packages.
+        run: python -m pip_audit

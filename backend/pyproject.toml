@@ -1,0 +1,39 @@
+[project]
+name = "orbitx-backend"
+version = "0.1.0"
+description = "ORBIT-X backend foundation (Phase 1): deterministic spacecraft simulation, event system, safety gate, dummy agents, mission orchestration."
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "pydantic>=2.6",
+    "pydantic-settings>=2.2",
+    "sqlalchemy>=2.0",
+    "alembic>=1.13",
+    "psycopg[binary]>=3.1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.23",
+    "httpx>=0.27",
+    # Lint + dependency-vulnerability scanning (required in CI from Phase 1;
+    # see docs/TESTING_STRATEGY.md §4 and docs/SECURITY.md §"Dependencies").
+    "ruff>=0.5",
+    "pip-audit>=2.7",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
+
+[tool.ruff]
+# 120 keeps the dense, declarative lines (state/scenario builders, handler
+# signatures) readable without a repo-wide reflow.
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]

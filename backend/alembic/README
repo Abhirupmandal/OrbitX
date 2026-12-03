@@ -1,0 +1,32 @@
+# ORBIT-X database migrations (Alembic)
+
+The schema for the authoritative persistence store is managed with Alembic.
+The ORM models live in `app/platform/orm.py` and are the single source of truth;
+`alembic/env.py` binds Alembic to that metadata and resolves the database URL
+from the application settings (`ORBITX_DATABASE_URL`, default `sqlite:///./orbitx.db`).
+
+## Commands
+
+Run from the `backend/` directory:
+
+```bash
+# Apply all migrations (creates/updates the schema)
+py -3.12 -m alembic upgrade head
+
+# Show the current revision
+py -3.12 -m alembic current
+
+# Autogenerate a new migration after changing the ORM models
+py -3.12 -m alembic revision --autogenerate -m "describe the change"
+
+# Step back one revision
+py -3.12 -m alembic downgrade -1
+```
+
+## Notes
+
+- Batch mode (`render_as_batch`) is enabled for SQLite so migrations remain valid
+  on both the default local database and PostgreSQL.
+- The FastAPI app still calls `Base.metadata.create_all` at startup for
+  zero-setup development; in a migrated deployment `alembic upgrade head` is the
+  authoritative way to create the schema.
