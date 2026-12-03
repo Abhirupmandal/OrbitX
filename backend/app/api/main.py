@@ -18,10 +18,11 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from app import __version__
 from app.api.errors import install_exception_handlers
-from app.api.routers import agents, events, health, intelligence, missions, scenarios, simulation, tools, twin
+from app.api.routers import agents, ai, events, health, intelligence, missions, scenarios, simulation, tools, twin
 from app.platform.config import get_settings
 from app.platform.db import get_engine
 from app.platform.logging import configure_logging, get_logger
@@ -54,10 +55,18 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
     install_exception_handlers(app)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
     app.include_router(health.router)
     app.include_router(tools.router)
     app.include_router(agents.router)
+    app.include_router(ai.router)
     app.include_router(scenarios.router)
     app.include_router(simulation.router)
     app.include_router(missions.router)

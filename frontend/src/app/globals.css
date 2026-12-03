@@ -1,0 +1,24 @@
+@import "tailwindcss";
+
+:root {
+  --bg-base: #0a0e14;
+  --bg-panel: #111822;
+  --bg-panel-elevated: #16202e;
+  --border-subtle: #1f2d3d;
+  --text-primary: #e6edf3;
+  --text-muted: #8b9bb4;
+  --accent-blue: #3b82f6;
+  --status-nominal: #10b981;
+  --status-warning: #f59e0b;
+  --status-critical: #ef4444;
+}
+
+body {
+  background-color: var(--bg-base);
+  color: var(--text-primary);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+.tabular-telemetry {
+  font-variant-numeric: tabular-nums;
+}
