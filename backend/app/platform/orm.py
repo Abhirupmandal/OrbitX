@@ -413,3 +413,21 @@ class OrchestrationRunRow(Base):
     proposal_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     timestamp: Mapped[str] = mapped_column(String(40), index=True)
     payload: Mapped[dict] = mapped_column(JSON)
+
+
+class ModelInferenceTraceRow(Base):
+    """Append-only Phase 6 model routing and inference observability trace."""
+
+    __tablename__ = "model_inference_traces"
+
+    trace_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    model_id: Mapped[str] = mapped_column(String(64), index=True)
+    provider: Mapped[str] = mapped_column(String(32), index=True)
+    agent_id: Mapped[str] = mapped_column(String(64), index=True)
+    mission_id: Mapped[str] = mapped_column(String(64), index=True)
+    task_type: Mapped[str] = mapped_column(String(48))
+    routing_strategy: Mapped[str] = mapped_column(String(32), index=True)
+    fallback_used: Mapped[bool] = mapped_column(Boolean, default=False)
+    validation_result: Mapped[str] = mapped_column(String(32))
+    timestamp: Mapped[str] = mapped_column(String(40), index=True)
+    payload: Mapped[dict] = mapped_column(JSON)

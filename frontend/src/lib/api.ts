@@ -114,4 +114,6 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   agentRegistry: () => fetchJson<Array<Record<string, unknown>>>("/agents/registry"),
+  modelStatus: () => fetchJson<Record<string, unknown>>("/models/status"),
+  modelTraces: () => fetchJson<Array<Record<string, unknown>>>("/models/traces"),
 };
