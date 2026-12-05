@@ -25,6 +25,7 @@ class IntelligenceRequirementAnalyzer:
         incidents = context.incidents.active_incidents
 
         affected_subsystems: list[str] = []
+        faulted_subsystems: list[str] = []
         required_capabilities: list[str] = ["mission_analysis", "decision_proposal"]
         epistemic: list[EpistemicRequirementItem] = []
 
@@ -73,6 +74,8 @@ class IntelligenceRequirementAnalyzer:
         if battery_soc < 0.30 or any("power" in str(a).lower() or "battery" in str(a).lower() for a in anomalies):
             if "POWER" not in affected_subsystems:
                 affected_subsystems.append("POWER")
+            if "POWER" not in faulted_subsystems:
+                faulted_subsystems.append("POWER")
             for cap in ("power_analysis", "telemetry_analysis", "fault_diagnosis", "safety_review"):
                 if cap not in required_capabilities:
                     required_capabilities.append(cap)
@@ -82,6 +85,8 @@ class IntelligenceRequirementAnalyzer:
         ):
             if "THERMAL" not in affected_subsystems:
                 affected_subsystems.append("THERMAL")
+            if "THERMAL" not in faulted_subsystems:
+                faulted_subsystems.append("THERMAL")
             for cap in ("thermal_analysis", "telemetry_analysis", "fault_diagnosis", "safety_review"):
                 if cap not in required_capabilities:
                     required_capabilities.append(cap)
@@ -89,6 +94,8 @@ class IntelligenceRequirementAnalyzer:
         if link_status != "UP" or any("comm" in str(a).lower() or "link" in str(a).lower() for a in anomalies):
             if "COMMS" not in affected_subsystems:
                 affected_subsystems.append("COMMS")
+            if "COMMS" not in faulted_subsystems:
+                faulted_subsystems.append("COMMS")
             for cap in ("comms_analysis", "telemetry_analysis", "fault_diagnosis", "safety_review"):
                 if cap not in required_capabilities:
                     required_capabilities.append(cap)
@@ -96,16 +103,18 @@ class IntelligenceRequirementAnalyzer:
         if not attitude_valid or any("attitude" in str(a).lower() for a in anomalies):
             if "ATTITUDE" not in affected_subsystems:
                 affected_subsystems.append("ATTITUDE")
+            if "ATTITUDE" not in faulted_subsystems:
+                faulted_subsystems.append("ATTITUDE")
             for cap in ("attitude_analysis", "telemetry_analysis", "fault_diagnosis", "safety_review"):
                 if cap not in required_capabilities:
                     required_capabilities.append(cap)
 
         # Multi-subsystem fault or active incidents
-        if incidents or len(affected_subsystems) >= 2:
+        if incidents or len(faulted_subsystems) >= 2:
             for cap in ("telemetry_analysis", "fault_diagnosis", "safety_review"):
                 if cap not in required_capabilities:
                     required_capabilities.append(cap)
-            if len(affected_subsystems) >= 2 and "simulation_analysis" not in required_capabilities:
+            if len(faulted_subsystems) >= 2 and "simulation_analysis" not in required_capabilities:
                 required_capabilities.append("simulation_analysis")
 
         # Stale / missing telemetry warning

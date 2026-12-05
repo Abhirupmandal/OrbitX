@@ -6,6 +6,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.ai.context import ContextAssembler
@@ -27,6 +28,7 @@ from app.application.twin_service import TwinService
 from app.approvals.service import ApprovalService
 from app.domain.enums import EventSeverity, EventSubsystem, EventType
 from app.domain.mission import Mission, MissionConstraints, MissionGoal
+from app.platform import orm
 from app.platform.events import utc_now_iso
 from app.platform.ids import new_ulid
 from app.security import AuthenticatedOperator, OperatorRole, require_roles
@@ -128,6 +130,20 @@ def run_orchestration(
     proposal = ApprovalService.persist_proposal(session, proposal)
     ai_service.proposals[proposal.proposal_id] = proposal
     store.runs[trace.run_id] = trace
+    session.add(
+        orm.OrchestrationRunRow(
+            run_id=trace.run_id,
+            trace_id=trace.trace_id,
+            mission_id=trace.mission_id,
+            spacecraft_id=trace.spacecraft_id,
+            strategy=trace.formation_plan.strategy.value,
+            team_status=trace.team_result.status,
+            proposal_id=trace.proposal_id,
+            timestamp=trace.timestamp,
+            payload=trace.model_dump(mode="json"),
+        )
+    )
+    session.flush()
 
     runtime.bus.emit(
         EventType.TEAM_FORMED,
@@ -163,8 +179,32 @@ def list_runs(
         require_roles(OperatorRole.VIEWER, OperatorRole.OPERATOR, OperatorRole.ADMIN)
     ),
     store: OrchestrationStore = Depends(get_orchestration_store),
+    session: Session = Depends(get_db),
 ) -> list[OrchestrationRunTrace]:
+    rows = list(
+        session.execute(
+            select(orm.OrchestrationRunRow)
+            .order_by(orm.OrchestrationRunRow.timestamp.desc())
+            .limit(100)
+        ).scalars()
+    )
+    if rows:
+        return [OrchestrationRunTrace.model_validate(r.payload) for r in rows]
     return list(reversed(list(store.runs.values())))
+
+
+def _load_run_or_404(
+    run_id: str,
+    store: OrchestrationStore,
+    session: Session,
+) -> OrchestrationRunTrace:
+    row = session.get(orm.OrchestrationRunRow, run_id)
+    if row is not None:
+        return OrchestrationRunTrace.model_validate(row.payload)
+    run = store.runs.get(run_id)
+    if run is not None:
+        return run
+    raise HTTPException(status_code=404, detail=f"orchestration run '{run_id}' not found")
 
 
 @router.get("/runs/{run_id}", response_model=OrchestrationRunTrace)
@@ -174,11 +214,9 @@ def get_run(
         require_roles(OperatorRole.VIEWER, OperatorRole.OPERATOR, OperatorRole.ADMIN)
     ),
     store: OrchestrationStore = Depends(get_orchestration_store),
+    session: Session = Depends(get_db),
 ) -> OrchestrationRunTrace:
-    run = store.runs.get(run_id)
-    if run is None:
-        raise HTTPException(status_code=404, detail=f"orchestration run '{run_id}' not found")
-    return run
+    return _load_run_or_404(run_id, store, session)
 
 
 @router.get("/runs/{run_id}/team", response_model=FormationPlan)
@@ -188,11 +226,9 @@ def get_run_team(
         require_roles(OperatorRole.VIEWER, OperatorRole.OPERATOR, OperatorRole.ADMIN)
     ),
     store: OrchestrationStore = Depends(get_orchestration_store),
+    session: Session = Depends(get_db),
 ) -> FormationPlan:
-    run = store.runs.get(run_id)
-    if run is None:
-        raise HTTPException(status_code=404, detail=f"orchestration run '{run_id}' not found")
-    return run.formation_plan
+    return _load_run_or_404(run_id, store, session).formation_plan
 
 
 @router.get("/runs/{run_id}/tasks", response_model=list[TaskDefinition])
@@ -202,8 +238,6 @@ def get_run_tasks(
         require_roles(OperatorRole.VIEWER, OperatorRole.OPERATOR, OperatorRole.ADMIN)
     ),
     store: OrchestrationStore = Depends(get_orchestration_store),
+    session: Session = Depends(get_db),
 ) -> list[TaskDefinition]:
-    run = store.runs.get(run_id)
-    if run is None:
-        raise HTTPException(status_code=404, detail=f"orchestration run '{run_id}' not found")
-    return run.tasks
+    return _load_run_or_404(run_id, store, session).tasks

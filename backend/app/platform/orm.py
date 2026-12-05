@@ -397,3 +397,19 @@ class ApprovalAuditRow(Base):
     proposal_hash: Mapped[str] = mapped_column(String(64))
     detail: Mapped[dict] = mapped_column(JSON)
     timestamp: Mapped[str] = mapped_column(String(40), index=True)
+
+
+class OrchestrationRunRow(Base):
+    """Durable Phase 5 Meta-Agent & Multi-Agent Orchestration run trace."""
+
+    __tablename__ = "orchestration_runs"
+
+    run_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    trace_id: Mapped[str] = mapped_column(String(64), index=True)
+    mission_id: Mapped[str] = mapped_column(String(64), index=True)
+    spacecraft_id: Mapped[str] = mapped_column(String(64), index=True)
+    strategy: Mapped[str] = mapped_column(String(32), index=True)
+    team_status: Mapped[str] = mapped_column(String(24), index=True)
+    proposal_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    timestamp: Mapped[str] = mapped_column(String(40), index=True)
+    payload: Mapped[dict] = mapped_column(JSON)

@@ -46,6 +46,10 @@ class TaskDependencyGraph:
                 raise TaskGraphValidationError(
                     f"agent '{t.assigned_agent_id}' lacks capability '{t.required_capability}'"
                 )
+            if t.task_type not in agent_def.supported_task_types:
+                raise TaskGraphValidationError(
+                    f"agent '{t.assigned_agent_id}' does not support task_type '{t.task_type}'"
+                )
             if agent_def.risk_ceiling != "READ":
                 raise TaskGraphValidationError(
                     f"agent '{t.assigned_agent_id}' has invalid risk_ceiling '{agent_def.risk_ceiling}'"

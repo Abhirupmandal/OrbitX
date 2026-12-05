@@ -194,3 +194,42 @@ class DynamicTeamFormationEngine:
             formation_confidence=0.75,
             refused=False,
         )
+
+
+def validate_capability_coverage(
+    *,
+    plan: FormationPlan,
+    requirement: IntelligenceRequirement,
+    registry: ControlledAgentRegistry,
+    budget: ResourceBudget,
+) -> tuple[bool, list[str]]:
+    """Deterministically verify capability coverage, permissions, and resource limits (§3)."""
+    issues: list[str] = []
+    if plan.refused:
+        issues.append(f"formation refused: {plan.refusal_reason or 'unspecified'}")
+        return False, issues
+
+    if len(plan.selected_agents) > budget.max_agents:
+        issues.append(f"selected_agents={len(plan.selected_agents)} > max_agents={budget.max_agents}")
+    if plan.estimated_tokens > budget.max_tokens:
+        issues.append(f"estimated_tokens={plan.estimated_tokens} > max_tokens={budget.max_tokens}")
+    if plan.estimated_compute_cost > budget.max_compute_cost:
+        issues.append(
+            f"estimated_compute_cost={plan.estimated_compute_cost} > max_compute_cost={budget.max_compute_cost}"
+        )
+
+    covered: set[str] = set()
+    for aid in plan.selected_agents:
+        defn = registry.get(aid)
+        if defn is None or not defn.enabled:
+            issues.append(f"selected agent '{aid}' missing or disabled")
+            continue
+        if defn.risk_ceiling != "READ":
+            issues.append(f"agent '{aid}' exceeds READ risk ceiling")
+        covered.update(defn.capabilities)
+
+    for cap in requirement.required_capabilities:
+        if cap not in covered:
+            issues.append(f"mandatory capability '{cap}' uncovered")
+
+    return len(issues) == 0, issues
