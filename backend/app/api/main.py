@@ -22,7 +22,20 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app import __version__
 from app.api.errors import install_exception_handlers
-from app.api.routers import agents, ai, events, health, intelligence, missions, scenarios, simulation, tools, twin
+from app.api.routers import (
+    agents,
+    ai,
+    approvals,
+    auth,
+    events,
+    health,
+    intelligence,
+    missions,
+    scenarios,
+    simulation,
+    tools,
+    twin,
+)
 from app.platform.config import get_settings
 from app.platform.db import get_engine
 from app.platform.logging import configure_logging, get_logger
@@ -64,6 +77,8 @@ def create_app() -> FastAPI:
     )
 
     app.include_router(health.router)
+    app.include_router(auth.router)
+    app.include_router(approvals.router)
     app.include_router(tools.router)
     app.include_router(agents.router)
     app.include_router(ai.router)

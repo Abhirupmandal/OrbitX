@@ -39,6 +39,13 @@ class Settings(BaseSettings):
     sim_default_horizon_s: float = 120.0
     sim_default_step_s: float = 10.0
 
+    # Authentication & Phase 4C approval settings.
+    # Set ORBITX_AUTH_SECRET in production; in development/test, an ephemeral
+    # process-scoped secret is generated if unset (never hard-coded).
+    auth_secret: str | None = None
+    auth_token_ttl_s: int = 3600
+    approval_ttl_s: int = 900
+
 
 @lru_cache
 def get_settings() -> Settings:

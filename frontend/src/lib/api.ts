@@ -1,9 +1,14 @@
 import type {
   AgentCard,
   AiRunTrace,
+  ApprovalAuditRecord,
+  ApprovalRequest,
   BackendEvent,
   DecisionProposal,
+  ExecuteApprovalResponse,
+  OperatorIdentity,
   SpacecraftStateSnapshot,
+  TokenResponse,
   TwinSummary,
 } from "./event-schema";
 
@@ -12,11 +17,29 @@ export const API_BASE =
 
 export const WS_BASE = API_BASE.replace(/^http/, "ws");
 
+const TOKEN_STORAGE_KEY = "orbitx_auth_token";
+
+export function getAuthToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.sessionStorage.getItem(TOKEN_STORAGE_KEY);
+}
+
+export function setAuthToken(token: string | null): void {
+  if (typeof window === "undefined") return;
+  if (token) {
+    window.sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
+  } else {
+    window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+  }
+}
+
 async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = getAuthToken();
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(init?.headers ?? {}),
     },
     cache: "no-store",
@@ -30,6 +53,12 @@ async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   health: () => fetchJson<{ status: string; version: string }>("/health"),
+  login: (username: string, password: string) =>
+    fetchJson<TokenResponse>("/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ username, password }),
+    }),
+  me: () => fetchJson<OperatorIdentity>("/auth/me"),
   twinSummary: (spacecraftId = "SC-1") => fetchJson<TwinSummary>(`/twin/${spacecraftId}`),
   twinState: (spacecraftId = "SC-1") =>
     fetchJson<SpacecraftStateSnapshot>(`/twin/${spacecraftId}/state`),
@@ -42,4 +71,28 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  approvals: () => fetchJson<ApprovalRequest[]>("/approvals"),
+  createApproval: (proposalId: string, idempotencyKey?: string) =>
+    fetchJson<ApprovalRequest>("/approvals", {
+      method: "POST",
+      body: JSON.stringify({ proposal_id: proposalId, idempotency_key: idempotencyKey }),
+    }),
+  approve: (approvalId: string, comment?: string, reason?: string) =>
+    fetchJson<ApprovalRequest>(`/approvals/${approvalId}/approve`, {
+      method: "POST",
+      body: JSON.stringify({ comment: comment || null, reason: reason || "operator approved" }),
+    }),
+  reject: (approvalId: string, comment?: string, reason?: string) =>
+    fetchJson<ApprovalRequest>(`/approvals/${approvalId}/reject`, {
+      method: "POST",
+      body: JSON.stringify({ comment: comment || null, reason: reason || "operator rejected" }),
+    }),
+  execute: (approvalId: string, idempotencyKey: string) =>
+    fetchJson<ExecuteApprovalResponse>(`/approvals/${approvalId}/execute`, {
+      method: "POST",
+      headers: { "Idempotency-Key": idempotencyKey },
+      body: JSON.stringify({ idempotency_key: idempotencyKey }),
+    }),
+  approvalAudit: (approvalId: string) =>
+    fetchJson<ApprovalAuditRecord[]>(`/approvals/${approvalId}/audit`),
 };

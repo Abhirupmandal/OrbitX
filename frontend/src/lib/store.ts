@@ -2,8 +2,10 @@ import { create } from "zustand";
 import type {
   AgentCard,
   AiRunTrace,
+  ApprovalRequest,
   BackendEvent,
   DecisionProposal,
+  OperatorIdentity,
   SpacecraftStateSnapshot,
   TwinSummary,
 } from "./event-schema";
@@ -12,6 +14,7 @@ interface OrbitStore {
   connected: boolean;
   wsStatus: "connecting" | "open" | "closed";
   lastError: string | null;
+  operator: OperatorIdentity | null;
   twinSummary: TwinSummary | null;
   spacecraftState: SpacecraftStateSnapshot | null;
   agentCard: AgentCard | null;
@@ -19,8 +22,13 @@ interface OrbitStore {
   eventIds: Set<string>;
   proposals: DecisionProposal[];
   traces: AiRunTrace[];
+  approvals: ApprovalRequest[];
   setWsStatus: (status: "connecting" | "open" | "closed") => void;
   setError: (err: string | null) => void;
+  setOperator: (op: OperatorIdentity | null) => void;
+  setApprovals: (approvals: ApprovalRequest[]) => void;
+  upsertApproval: (approval: ApprovalRequest) => void;
+  setTwin: (twinSummary: TwinSummary, spacecraftState: SpacecraftStateSnapshot) => void;
   hydrateSnapshot: (data: {
     twinSummary: TwinSummary;
     spacecraftState: SpacecraftStateSnapshot;
@@ -37,6 +45,7 @@ export const useOrbitStore = create<OrbitStore>((set) => ({
   connected: false,
   wsStatus: "closed",
   lastError: null,
+  operator: null,
   twinSummary: null,
   spacecraftState: null,
   agentCard: null,
@@ -44,9 +53,20 @@ export const useOrbitStore = create<OrbitStore>((set) => ({
   eventIds: new Set<string>(),
   proposals: [],
   traces: [],
+  approvals: [],
 
   setWsStatus: (wsStatus) => set({ wsStatus, connected: wsStatus === "open" }),
   setError: (lastError) => set({ lastError }),
+  setOperator: (operator) => set({ operator }),
+  setApprovals: (approvals) => set({ approvals }),
+  upsertApproval: (approval) =>
+    set((state) => ({
+      approvals: [
+        approval,
+        ...state.approvals.filter((a) => a.approval_id !== approval.approval_id),
+      ],
+    })),
+  setTwin: (twinSummary, spacecraftState) => set({ twinSummary, spacecraftState }),
 
   hydrateSnapshot: (data) =>
     set(() => {

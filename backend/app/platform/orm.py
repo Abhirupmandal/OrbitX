@@ -9,7 +9,7 @@ strings (stored as text for portability across SQLite/PostgreSQL).
 """
 from __future__ import annotations
 
-from sqlalchemy import JSON, Float, Integer, String, Text
+from sqlalchemy import JSON, Boolean, Float, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -304,3 +304,96 @@ class BenchmarkRow(Base):
     incidents: Mapped[list] = mapped_column(JSON)
     timestamp: Mapped[str] = mapped_column(String(40), index=True)
     payload: Mapped[dict] = mapped_column(JSON)
+
+
+class OperatorRow(Base):
+    """Authenticated human operators & RBAC roles (Phase 4C)."""
+
+    __tablename__ = "operators"
+
+    operator_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    username: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    password_hash: Mapped[str] = mapped_column(String(256))
+    role: Mapped[str] = mapped_column(String(24), index=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[str] = mapped_column(String(40))
+
+
+class AiProposalRow(Base):
+    """Durable, immutable-hashed AI DecisionProposal record (Phase 4C)."""
+
+    __tablename__ = "ai_proposals"
+
+    proposal_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    proposal_version: Mapped[int] = mapped_column(Integer, default=1)
+    proposal_hash: Mapped[str] = mapped_column(String(64), index=True)
+    mission_id: Mapped[str] = mapped_column(String(64), index=True)
+    agent_id: Mapped[str] = mapped_column(String(64))
+    validation_status: Mapped[str] = mapped_column(String(32), index=True)
+    safety_status: Mapped[str] = mapped_column(String(24), index=True)
+    payload: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[str] = mapped_column(String(40), index=True)
+
+
+class ApprovalRequestRow(Base):
+    """Human-in-the-Loop approval request with atomic status & idempotency keys (Phase 4C)."""
+
+    __tablename__ = "approval_requests"
+    __table_args__ = (
+        UniqueConstraint("idempotency_key", name="uq_approval_idempotency_key"),
+        UniqueConstraint("execution_idempotency_key", name="uq_execution_idempotency_key"),
+    )
+
+    approval_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    proposal_id: Mapped[str] = mapped_column(String(64), index=True)
+    proposal_version: Mapped[int] = mapped_column(Integer, default=1)
+    proposal_hash: Mapped[str] = mapped_column(String(64), index=True)
+    mission_id: Mapped[str] = mapped_column(String(64), index=True)
+    spacecraft_id: Mapped[str] = mapped_column(String(64), index=True)
+    requester_id: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(24), index=True)
+    required_role: Mapped[str] = mapped_column(String(24), default="OPERATOR")
+    safety_evaluation_ref: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    trace_id: Mapped[str] = mapped_column(String(64), index=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    execution_idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    state_version_at_approval: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    battery_soc_at_approval: Mapped[float | None] = mapped_column(Float, nullable=True)
+    operational_mode_at_approval: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(40), index=True)
+    expires_at: Mapped[str] = mapped_column(String(40), index=True)
+    payload: Mapped[dict] = mapped_column(JSON)
+
+
+class ApprovalDecisionRow(Base):
+    """Append-only human approval/rejection decision record (Phase 4C)."""
+
+    __tablename__ = "approval_decisions"
+
+    decision_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    approval_id: Mapped[str] = mapped_column(String(64), index=True)
+    actor_id: Mapped[str] = mapped_column(String(64), index=True)
+    actor_role: Mapped[str] = mapped_column(String(24))
+    decision: Mapped[str] = mapped_column(String(16))
+    proposal_hash_at_decision: Mapped[str] = mapped_column(String(64))
+    reason: Mapped[str] = mapped_column(Text, default="")
+    comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    timestamp: Mapped[str] = mapped_column(String(40), index=True)
+
+
+class ApprovalAuditRow(Base):
+    """Append-only audit trail for approval & execution transitions (Phase 4C)."""
+
+    __tablename__ = "approval_audit_records"
+
+    audit_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    approval_id: Mapped[str] = mapped_column(String(64), index=True)
+    proposal_id: Mapped[str] = mapped_column(String(64), index=True)
+    event_type: Mapped[str] = mapped_column(String(48), index=True)
+    actor_id: Mapped[str] = mapped_column(String(64), index=True)
+    actor_role: Mapped[str] = mapped_column(String(24))
+    from_status: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    to_status: Mapped[str] = mapped_column(String(24))
+    proposal_hash: Mapped[str] = mapped_column(String(64))
+    detail: Mapped[dict] = mapped_column(JSON)
+    timestamp: Mapped[str] = mapped_column(String(40), index=True)
