@@ -294,6 +294,8 @@ class DecisionProposal(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     proposal_id: str
+    proposal_version: int = 1
+    proposal_hash: str | None = None
     mission_id: str
     agent_id: str
     objective: str

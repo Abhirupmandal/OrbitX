@@ -14,6 +14,7 @@ development convenience; production uses the Alembic migrations under
 """
 from __future__ import annotations
 
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -22,20 +23,41 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app import __version__
 from app.api.errors import install_exception_handlers
-from app.api.routers import agents, ai, events, health, intelligence, missions, scenarios, simulation, tools, twin
+from app.api.routers import (
+    agents,
+    ai,
+    approvals,
+    auth,
+    events,
+    health,
+    intelligence,
+    missions,
+    scenarios,
+    simulation,
+    tools,
+    twin,
+)
 from app.platform.config import get_settings
 from app.platform.db import get_engine
 from app.platform.logging import configure_logging, get_logger
 from app.platform.orm import Base
+from app.security.auth import validate_security_config
 
 _log = get_logger("orbitx.api")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Startup/shutdown: configure logging and ensure the schema exists."""
+    """Startup/shutdown: validate security config, configure logging, and ensure schema."""
     settings = get_settings()
     configure_logging(settings.log_level)
+    validate_security_config(settings)
+    workers = int(os.environ.get("WEB_CONCURRENCY", "1") or "1")
+    if workers > 1:
+        _log.warning(
+            "WEB_CONCURRENCY=%s detected; TwinService uses process-local state, single-worker deployment is required",
+            workers,
+        )
     Base.metadata.create_all(bind=get_engine(settings))
     _log.info("orbit-x api started (env=%s, version=%s)", settings.env, __version__)
     yield
@@ -64,6 +86,8 @@ def create_app() -> FastAPI:
     )
 
     app.include_router(health.router)
+    app.include_router(auth.router)
+    app.include_router(approvals.router)
     app.include_router(tools.router)
     app.include_router(agents.router)
     app.include_router(ai.router)

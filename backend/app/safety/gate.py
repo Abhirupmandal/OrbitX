@@ -53,6 +53,18 @@ from app.tools.contracts import ToolContext
 from app.tools.registry import ToolRegistry
 
 
+@dataclass(frozen=True)
+class HumanApprovalContext:
+    """Verified, authenticated human approval bound to an exact proposal hash (Phase 4C)."""
+
+    approval_id: str
+    decision_id: str
+    actor_id: str
+    actor_role: str
+    proposal_hash: str
+    approved: bool = True
+
+
 @dataclass
 class GateOutcome:
     """The full result of an execution attempt."""
@@ -95,13 +107,22 @@ class ExecutionGate:
         agent_card: AgentCard | None = None,
         mission: Mission | None = None,
         actions_so_far: int = 0,
+        human_approval: HumanApprovalContext | None = None,
     ) -> GateOutcome:
         """Run all stages and, if approved, execute the action.
 
         ``state`` is never mutated: on a successful execution the resulting state
         is returned in ``execution.output['state']`` and the caller persists it.
         """
-        return self._run(proposal, state, agent_card, mission, actions_so_far, execute=True)
+        return self._run(
+            proposal,
+            state,
+            agent_card,
+            mission,
+            actions_so_far,
+            execute=True,
+            human_approval=human_approval,
+        )
 
     # --- internals ---
     def _run(
@@ -113,6 +134,7 @@ class ExecutionGate:
         actions_so_far: int,
         *,
         execute: bool,
+        human_approval: HumanApprovalContext | None = None,
     ) -> GateOutcome:
         checks: list[SafetyCheck] = []
         emitted: list[str] = []
@@ -238,9 +260,12 @@ class ExecutionGate:
             return self._reject(proposal, gate, checks, verify_check, emitted)
 
         # --- stage 7: human approval ---
-        approval_check = self._check_human_approval(proposal, spec.risk_class)
+        approval_check = self._check_human_approval(proposal, spec.risk_class, human_approval=human_approval)
         checks.append(approval_check)
         gate.human_approval_required = approval_check.stage == GateStage.HUMAN_APPROVAL
+        if human_approval is not None and human_approval.approved:
+            gate.human_approved = True
+            gate.human_operator = human_approval.actor_id
         if not approval_check.passed:
             return self._pending(proposal, gate, checks, emitted)
 
@@ -402,7 +427,13 @@ class ExecutionGate:
             result,
         )
 
-    def _check_human_approval(self, proposal: ProposedAction, risk_class: RiskClass) -> SafetyCheck:
+    def _check_human_approval(
+        self,
+        proposal: ProposedAction,
+        risk_class: RiskClass,
+        *,
+        human_approval: HumanApprovalContext | None = None,
+    ) -> SafetyCheck:
         required = (
             self.settings.human_approval_enabled
             and proposal.risk_class == RiskClass.HIGH_RISK
@@ -410,6 +441,18 @@ class ExecutionGate:
         if not required:
             return SafetyCheck(
                 stage=GateStage.HUMAN_APPROVAL, passed=True, reason="human approval not required"
+            )
+        if human_approval is not None and human_approval.approved:
+            return SafetyCheck(
+                stage=GateStage.HUMAN_APPROVAL,
+                passed=True,
+                reason="authenticated human approval verified",
+                detail={
+                    "approval_id": human_approval.approval_id,
+                    "decision_id": human_approval.decision_id,
+                    "actor_id": human_approval.actor_id,
+                    "actor_role": human_approval.actor_role,
+                },
             )
         return SafetyCheck(
             stage=GateStage.HUMAN_APPROVAL,

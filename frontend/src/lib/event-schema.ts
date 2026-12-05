@@ -124,6 +124,8 @@ export interface GateEvaluationRecord {
 
 export interface DecisionProposal {
   proposal_id: string;
+  proposal_version?: number;
+  proposal_hash?: string | null;
   mission_id: string;
   agent_id: string;
   objective: string;
@@ -178,4 +180,74 @@ export interface AgentCard {
   risk_ceiling: string;
   status: string;
   health: string;
+}
+
+export type OperatorRole = "VIEWER" | "OPERATOR" | "ADMIN";
+
+export interface OperatorIdentity {
+  operator_id: string;
+  username: string;
+  role: OperatorRole;
+}
+
+export interface TokenResponse {
+  access_token: string;
+  token_type: string;
+  expires_in_s: number;
+  operator: OperatorIdentity;
+}
+
+export type ApprovalStatus =
+  | "PENDING"
+  | "APPROVED"
+  | "REJECTED"
+  | "EXPIRED"
+  | "REVOKED"
+  | "EXECUTING"
+  | "EXECUTED"
+  | "EXECUTION_FAILED"
+  | "SAFETY_REJECTED";
+
+export interface ApprovalRequest {
+  approval_id: string;
+  proposal_id: string;
+  proposal_version: number;
+  proposal_hash: string;
+  mission_id: string;
+  spacecraft_id: string;
+  requester_id: string;
+  created_at: string;
+  expires_at: string;
+  status: ApprovalStatus;
+  required_role: string;
+  safety_evaluation_ref: string | null;
+  trace_id: string;
+  idempotency_key: string | null;
+  state_version_at_approval: number | null;
+  battery_soc_at_approval: number | null;
+  operational_mode_at_approval: string | null;
+  execution_idempotency_key: string | null;
+  execution_result: Record<string, unknown> | null;
+  failure_reason: string | null;
+}
+
+export interface ApprovalAuditRecord {
+  audit_id: string;
+  approval_id: string;
+  proposal_id: string;
+  event_type: string;
+  actor_id: string;
+  actor_role: string;
+  from_status: string | null;
+  to_status: string;
+  proposal_hash: string;
+  detail: Record<string, unknown>;
+  timestamp: string;
+}
+
+export interface ExecuteApprovalResponse {
+  approval: ApprovalRequest;
+  executed: boolean;
+  reason: string;
+  gate_decisions: Array<Record<string, unknown>>;
 }

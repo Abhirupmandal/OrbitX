@@ -14,6 +14,7 @@ from app.ai.service import AiService
 from app.api.dependencies import get_application, get_db, get_twin_service
 from app.application.container import Application
 from app.application.twin_service import TwinService
+from app.approvals.service import ApprovalService
 from app.domain.enums import EventSeverity, EventSubsystem, EventType
 from app.domain.mission import Mission, MissionConstraints, MissionGoal
 from app.platform.events import utc_now_iso
@@ -120,6 +121,8 @@ def generate_proposal(
         state_version=version,
         trigger=req.trigger,
     )
+    proposal = ApprovalService.persist_proposal(session, proposal)
+    ai.proposals[proposal.proposal_id] = proposal
 
     runtime.bus.emit(
         EventType.PLAN_CREATED,
