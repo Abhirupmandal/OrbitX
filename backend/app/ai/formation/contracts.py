@@ -301,6 +301,8 @@ class OrchestrationRunTrace(BaseModel):
     execution_order: list[str] = Field(default_factory=list)
     handoffs: list[AgentHandoff] = Field(default_factory=list)
     revisions: list[TeamRevisionRecord] = Field(default_factory=list)
+    model_assignments: dict[str, Any] = Field(default_factory=dict)
+    model_traces: list[dict[str, Any]] = Field(default_factory=list)
     team_result: TeamResult
     proposal_id: str | None = None
     timestamp: str

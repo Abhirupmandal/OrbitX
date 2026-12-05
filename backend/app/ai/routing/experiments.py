@@ -189,3 +189,97 @@ class Phase6Evaluator:
                 )
             )
         return traces
+
+    def evaluate_orchestration_integration(
+        self,
+        *,
+        trials: int = 10,
+    ) -> list[dict[str, Any]]:
+        """Compare deterministic-only, deterministic-fallback routing, and mock-provider routing (§5)."""
+        from app.ai.context import ContextAssembler
+        from app.ai.formation.orchestrator import MultiAgentOrchestrator
+        from app.application.container import build_application
+        from app.domain.mission import Mission, MissionConstraints, MissionGoal
+        from app.domain.spacecraft import (
+            AttitudeState,
+            CommunicationState,
+            OrbitState,
+            PayloadState,
+            PowerState,
+            SpacecraftState,
+            ThermalState,
+        )
+
+        app = build_application()
+        orch = MultiAgentOrchestrator(tool_registry=app.registry)
+        state = SpacecraftState(
+            spacecraft_id="SC-1",
+            timestamp=utc_now_iso(),
+            sim_time_s=100.0,
+            orbit=OrbitState(
+                altitude_m=550_000.0, inclination_rad=0.9, period_s=5700.0, phase_rad=0.5, epoch_s=100.0
+            ),
+            attitude=AttitudeState(),
+            power=PowerState(
+                battery_soc=0.85,
+                battery_capacity_wh=1000.0,
+                battery_energy_wh=850.0,
+                generation_w=120.0,
+                consumption_w=60.0,
+            ),
+            thermal=ThermalState(temperature_k=293.0, limit_k=330.0),
+            comms=CommunicationState(bandwidth_bps=1_000_000.0, latency_s=0.1),
+            payload=PayloadState(),
+        )
+        mission = Mission(
+            mission_id=new_ulid(),
+            spacecraft_id="SC-1",
+            goal=MissionGoal(objective="Evaluate Phase 6.1 routing", target_id="T1"),
+            constraints=MissionConstraints(min_battery_soc=0.30),
+            created_at=utc_now_iso(),
+        )
+        ctx = ContextAssembler().assemble(state=state, mission=mission)
+        rt = app.build_runtime(mission_id=mission.mission_id, persist=False)
+        card = app.agents.cards()[0]
+
+        modes = [
+            ("A_DETERMINISTIC_ONLY", False, RoutingStrategy.DETERMINISTIC_FALLBACK),
+            ("B_ROUTING_DET_FALLBACK", True, RoutingStrategy.DETERMINISTIC_FALLBACK),
+            ("C_ROUTING_MOCK_PROVIDER", True, RoutingStrategy.RESOURCE_CONSTRAINED),
+        ]
+        summary: list[dict[str, Any]] = []
+        for label, enabled, strat in modes:
+            latencies: list[float] = []
+            fallbacks = 0
+            total_traces = 0
+            total_tokens = 0
+            completed = 0
+            for _ in range(trials):
+                tr, _ = orch.run(
+                    context=ctx,
+                    state=state,
+                    mission=mission,
+                    gate=rt.gate,
+                    tool_ctx=rt.ctx,
+                    executor_card=card,
+                    enable_model_routing=enabled,
+                    routing_strategy=strat,
+                )
+                latencies.append(tr.team_result.resource_usage.runtime_ms)
+                total_traces += len(tr.model_traces)
+                fallbacks += sum(1 for mt in tr.model_traces if mt.get("fallback_used"))
+                total_tokens += tr.team_result.resource_usage.tokens_used
+                if tr.team_result.status == "COMPLETED":
+                    completed += 1
+            summary.append(
+                {
+                    "mode": label,
+                    "trials": trials,
+                    "success_rate": round(completed / trials, 3),
+                    "model_traces_per_run": round(total_traces / trials, 2),
+                    "fallback_frequency": round(fallbacks / max(1, total_traces), 3) if total_traces else 0.0,
+                    "tokens_per_run": round(total_tokens / trials, 1),
+                    "mean_latency_ms": round(sum(latencies) / trials, 3),
+                }
+            )
+        return summary

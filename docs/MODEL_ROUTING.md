@@ -1,9 +1,9 @@
-# Adaptive Model Routing (`backend/app/ai/routing/router.py`)
+# ORBIT-X Model Routing
 
-Implements five deterministic strategies:
-- `QUALITY_FIRST`: selects the largest fitting available model within `HardwareBudget`.
-- `LATENCY_FIRST`: minimizes latency profile (`ULTRA_LOW < LOW < MEDIUM < HIGH`).
-- `RESOURCE_CONSTRAINED` / `ENERGY_AWARE`: minimizes VRAM and RAM footprint.
-- `DETERMINISTIC_FALLBACK`: routes directly to `orbitx-deterministic-baseline`.
+`AdaptiveModelRouter` (`backend/app/ai/routing/router.py`) selects a registered model or `DETERMINISTIC_FALLBACK` based on:
 
-When resources or availability are insufficient, the router falls back cleanly to CPU/deterministic baseline or refuses if fallback is unavailable.
+- **Routing strategies (`RoutingStrategy`):** `QUALITY_FIRST`, `LATENCY_FIRST`, `RESOURCE_CONSTRAINED`, `ENERGY_AWARE`, and `DETERMINISTIC_FALLBACK`.
+- **Hardware constraints (`HardwareBudget`):** `max_vram_mb`, `max_ram_mb`, `max_context_size`, `max_tokens`, `max_model_calls`, `max_inference_time_s`, and `max_concurrent_requests`.
+- **Runtime enforcement (`HardwareBudgetEnforcer`):** `backend/app/ai/routing/budget.py` enforces `max_model_calls`, `max_tokens`, `max_concurrent_requests`, and `max_inference_time_s` thread-safely during `MultiAgentOrchestrator.run(...)` via `try_reserve(...)` and `release(...)`.
+- **Orchestration integration:** `MultiAgentOrchestrator.run(...)` calls `MetaAgent.assign_models(...)` when `enable_model_routing=True`, records `model_assignments` and `model_traces` on `OrchestrationRunTrace`, falls back to deterministic execution on budget exhaustion or assignment failure, and persists `ModelInferenceTraceRow` entries on `POST /orchestration/run`.
+- **Security & provenance:** Only models in `ModelRegistry` may be selected; arbitrary unverified model paths or unauthorized adapters are rejected.
