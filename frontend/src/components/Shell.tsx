@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Activity, Cpu, Radio, ShieldCheck, Satellite } from "lucide-react";
+import { Activity, Cpu, Network, Radio, ShieldCheck, Satellite } from "lucide-react";
 import { useMissionStream } from "@/lib/ws";
 import { useOrbitStore } from "@/lib/store";
 import { formatPercent, formatSimTime } from "@/lib/format";
 
 const NAV_ITEMS = [
   { href: "/", label: "Mission Control", icon: Radio },
+  { href: "/orchestration", label: "Orchestration", icon: Network },
   { href: "/twin", label: "Digital Twin", icon: Satellite },
   { href: "/safety", label: "Safety & AI", icon: ShieldCheck },
   { href: "/telemetry", label: "Events & Stream", icon: Activity },

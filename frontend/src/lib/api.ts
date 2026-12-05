@@ -7,6 +7,7 @@ import type {
   DecisionProposal,
   ExecuteApprovalResponse,
   OperatorIdentity,
+  OrchestrationRunTrace,
   SpacecraftStateSnapshot,
   TokenResponse,
   TwinSummary,
@@ -102,4 +103,15 @@ export const api = {
     }),
   approvalAudit: (approvalId: string) =>
     fetchJson<ApprovalAuditRecord[]>(`/approvals/${approvalId}/audit`),
+  orchestrationRuns: () => fetchJson<OrchestrationRunTrace[]>("/orchestration/runs"),
+  runOrchestration: (payload: {
+    spacecraft_id?: string;
+    objective?: string;
+    strategy?: string | null;
+  }) =>
+    fetchJson<{ trace: OrchestrationRunTrace; proposal: DecisionProposal }>("/orchestration/run", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  agentRegistry: () => fetchJson<Array<Record<string, unknown>>>("/agents/registry"),
 };

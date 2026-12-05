@@ -251,3 +251,72 @@ export interface ExecuteApprovalResponse {
   reason: string;
   gate_decisions: Array<Record<string, unknown>>;
 }
+
+export interface OrchestrationRunTrace {
+  run_id: string;
+  trace_id: string;
+  mission_id: string;
+  spacecraft_id: string;
+  context_id: string;
+  requirements: {
+    requirement_id: string;
+    mission_objective: string;
+    affected_subsystems: string[];
+    required_capabilities: string[];
+    risk_level: string;
+    task_complexity: string;
+  };
+  formation_plan: {
+    plan_id: string;
+    strategy: string;
+    selected_agents: string[];
+    excluded_agents: Array<{ agent_id: string; reason: string }>;
+    selection_rationale: string;
+    required_capabilities: string[];
+    uncovered_capabilities: string[];
+    estimated_tokens: number;
+    estimated_latency_ms: number;
+    team_risk: string;
+    formation_confidence: number;
+    refused: boolean;
+    refusal_reason: string | null;
+  };
+  tasks: Array<{
+    task_id: string;
+    objective: string;
+    assigned_agent_id: string;
+    required_capability: string;
+    dependencies: string[];
+  }>;
+  task_records: Array<{
+    task_id: string;
+    assigned_agent_id: string;
+    status: string;
+    attempts: number;
+    error: string | null;
+  }>;
+  handoffs: Array<{
+    handoff_id: string;
+    source_agent: string;
+    destination_agent: string;
+    task_id: string;
+    handoff_reason: string;
+  }>;
+  team_result: {
+    status: string;
+    overall_confidence: number;
+    conflicts: Array<{ topic: string; agents_involved: string[]; descriptions: string[] }>;
+    resource_usage: {
+      agents_used: number;
+      tasks_executed: number;
+      tool_calls: number;
+      tokens_used: number;
+      runtime_ms: number;
+      compute_cost: number;
+      exhausted: boolean;
+    };
+    verification_report: { passed: boolean; issues: string[] } | null;
+  };
+  proposal_id: string | null;
+  timestamp: string;
+}
