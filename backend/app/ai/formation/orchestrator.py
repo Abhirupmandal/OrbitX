@@ -36,6 +36,14 @@ from app.ai.formation.meta_agent import MetaAgent
 from app.ai.formation.registry import ControlledAgentRegistry
 from app.ai.formation.specialists import SpecialistRunner
 from app.ai.formation.task_graph import TaskDependencyGraph, TaskGraphValidationError
+from app.ai.routing import (
+    HardwareBudget,
+    HardwareBudgetEnforcer,
+    ModelInferenceTrace,
+    ModelRegistry,
+    RoutingDecision,
+    RoutingStrategy,
+)
 from app.ai.tools import AiToolBroker
 from app.ai.validation import DecisionProposalValidator
 from app.domain.agent import AgentCard
@@ -80,6 +88,10 @@ class MultiAgentOrchestrator:
         enable_adaptive_revision: bool = True,
         enable_critic: bool = True,
         enable_verification: bool = True,
+        enable_model_routing: bool = True,
+        model_registry: ModelRegistry | None = None,
+        routing_strategy: RoutingStrategy = RoutingStrategy.RESOURCE_CONSTRAINED,
+        hardware_budget: HardwareBudget | None = None,
     ) -> tuple[OrchestrationRunTrace, DecisionProposal]:
         t0 = time.perf_counter()
         res_budget = budget or ResourceBudget()
@@ -127,6 +139,38 @@ class MultiAgentOrchestrator:
                 reason=str(exc),
                 elapsed_ms=(time.perf_counter() - t0) * 1000.0,
             )
+
+        # 1b. Adaptive model assignment (Phase 6.1) — only for selected agents
+        hw_budget = hardware_budget or HardwareBudget()
+        enforcer = HardwareBudgetEnforcer(hw_budget)
+        active_model_registry = model_registry or ModelRegistry()
+        model_assignments: dict[str, RoutingDecision] = {}
+        assignment_fallback_reason: str | None = None
+        if enable_model_routing:
+            try:
+                model_assignments = self._meta.assign_models(
+                    plan=plan,
+                    requirement=requirement,
+                    model_registry=active_model_registry,
+                    strategy=routing_strategy,
+                    hardware_budget=hw_budget,
+                )
+            except Exception as exc:  # noqa: BLE001 - assignment failure falls back safely
+                assignment_fallback_reason = f"model_assignment_error: {exc}"
+                model_assignments = {
+                    aid: RoutingDecision(
+                        selected_model_id="orbitx-deterministic-baseline",
+                        selected_provider="deterministic_fallback",
+                        fallback_model_id="orbitx-deterministic-baseline",
+                        strategy=RoutingStrategy.DETERMINISTIC_FALLBACK,
+                        rationale=assignment_fallback_reason,
+                        used_cpu_fallback=True,
+                        used_deterministic_fallback=True,
+                    )
+                    for aid in plan.selected_agents
+                }
+
+        model_traces: list[ModelInferenceTrace] = []
 
         # 2. Execute DAG batches with bounded parallelism & resource enforcement
         records_by_id: dict[str, TaskExecutionRecord] = {
@@ -213,7 +257,12 @@ class MultiAgentOrchestrator:
                             )
                         )
 
-            # Bounded parallel execution
+            # Bounded parallel execution with HardwareBudgetEnforcer reservation/release
+            reservations = {}
+            if enable_model_routing:
+                for t in batch:
+                    reservations[t.task_id] = enforcer.try_reserve(estimated_tokens=t.token_budget)
+
             with ThreadPoolExecutor(max_workers=min(len(batch), res_budget.max_parallel_tasks)) as pool:
                 futures = {}
                 for t in batch:
@@ -236,8 +285,18 @@ class MultiAgentOrchestrator:
                     execution_order.append(t.task_id)
                     agent_def = self._agent_registry.get(t.assigned_agent_id)
                     assert agent_def is not None
+                    resv = reservations.get(t.task_id)
+                    effective_timeout = (
+                        min(t.timeout_s, hw_budget.max_inference_time_s)
+                        if enable_model_routing
+                        else t.timeout_s
+                    )
+                    task_t0 = time.perf_counter()
+                    out = None
+                    trace_status = "SUCCESS"
+                    failure_reason: str | None = None
                     try:
-                        out = futures[t.task_id].result(timeout=t.timeout_s)
+                        out = futures[t.task_id].result(timeout=effective_timeout)
                         usage.tasks_executed += 1
                         usage.model_calls += 1
                         usage.tool_calls += len(out.tools_called)
@@ -248,14 +307,82 @@ class MultiAgentOrchestrator:
                             records_by_id[t.task_id].output = out
                             outputs_by_task[t.task_id] = out
                         else:
+                            trace_status = "FAILED"
+                            failure_reason = out.error or "specialist_failed"
                             records_by_id[t.task_id].status = TaskStatus.FAILED
-                            records_by_id[t.task_id].error = out.error or "specialist_failed"
+                            records_by_id[t.task_id].error = failure_reason
                     except FuturesTimeoutError:
+                        trace_status = "TIMEOUT"
+                        failure_reason = f"timeout after {effective_timeout}s"
                         records_by_id[t.task_id].status = TaskStatus.TIMED_OUT
-                        records_by_id[t.task_id].error = f"timeout after {t.timeout_s}s"
+                        records_by_id[t.task_id].error = failure_reason
                     except Exception as exc:  # noqa: BLE001
+                        trace_status = "FAILED"
+                        failure_reason = str(exc)
                         records_by_id[t.task_id].status = TaskStatus.FAILED
-                        records_by_id[t.task_id].error = str(exc)
+                        records_by_id[t.task_id].error = failure_reason
+                    finally:
+                        if enable_model_routing and resv is not None:
+                            actual_tok = out.tokens_used if out is not None else 0
+                            budget_after = enforcer.release(resv, actual_tokens=actual_tok)
+                            dec = model_assignments.get(t.assigned_agent_id)
+                            fb_used = (
+                                (not resv.granted)
+                                or (dec.used_deterministic_fallback if dec else True)
+                                or bool(assignment_fallback_reason)
+                            )
+                            model_id = (
+                                "orbitx-deterministic-baseline"
+                                if not resv.granted or dec is None
+                                else (dec.selected_model_id or dec.fallback_model_id)
+                            )
+                            provider = (
+                                "deterministic_fallback"
+                                if not resv.granted or dec is None
+                                else (dec.selected_provider or "deterministic_fallback")
+                            )
+                            mdef = active_model_registry.get(model_id)
+                            model_traces.append(
+                                ModelInferenceTrace(
+                                    trace_id=new_ulid(),
+                                    orchestration_run_id=run_id,
+                                    model_id=model_id,
+                                    provider=provider,
+                                    model_version=mdef.version if mdef else "6.0.0",
+                                    agent_id=t.assigned_agent_id,
+                                    mission_id=mission.mission_id,
+                                    task_type=t.task_type,
+                                    routing_strategy=dec.strategy if dec else routing_strategy,
+                                    context_size=min(2048, hw_budget.max_context_size),
+                                    input_tokens=actual_tok,
+                                    output_tokens=0,
+                                    token_source="ESTIMATED",
+                                    latency_ms=round((time.perf_counter() - task_t0) * 1000.0, 3),
+                                    measured_memory_mb=None,
+                                    memory_source="ESTIMATED" if mdef else "UNAVAILABLE",
+                                    estimated_compute_cost=(
+                                        dec.estimated_compute_cost if dec else 0.5
+                                    ),
+                                    fallback_used=fb_used,
+                                    fallback_reason=(
+                                        resv.exhaustion_reason
+                                        or assignment_fallback_reason
+                                        or (dec.rationale if fb_used and dec else None)
+                                    ),
+                                    budget_exhaustion_reason=resv.exhaustion_reason,
+                                    budget_before=resv.budget_before,
+                                    budget_after=budget_after,
+                                    status=(
+                                        "FALLBACK"
+                                        if not resv.granted and trace_status == "SUCCESS"
+                                        else trace_status
+                                    ),
+                                    validation_result="VALID" if trace_status == "SUCCESS" else "INVALID",
+                                    failure_reason=failure_reason,
+                                    quantization=mdef.quantization if mdef else "NONE",
+                                    timestamp=utc_now_iso(),
+                                )
+                            )
 
             # Optional bounded adaptive revision if specialist discovered thermal/comms issue not yet covered
             if enable_adaptive_revision and revision_count < self._meta.max_revisions:
@@ -375,6 +502,8 @@ class MultiAgentOrchestrator:
             execution_order=execution_order,
             handoffs=handoffs,
             revisions=revisions,
+            model_assignments={k: v.model_dump(mode="json") for k, v in model_assignments.items()},
+            model_traces=[mt.model_dump(mode="json") for mt in model_traces],
             team_result=team_result,
             proposal_id=final_proposal.proposal_id,
             timestamp=utc_now_iso(),

@@ -13,6 +13,14 @@ from app.ai.formation.contracts import (
 from app.ai.formation.registry import ControlledAgentRegistry
 from app.ai.formation.requirements import IntelligenceRequirementAnalyzer
 from app.ai.formation.team_engine import DynamicTeamFormationEngine
+from app.ai.routing import (
+    AdaptiveModelRouter,
+    HardwareBudget,
+    ModelRegistry,
+    RoutingDecision,
+    RoutingRequest,
+    RoutingStrategy,
+)
 
 
 class MetaAgent:
@@ -188,3 +196,33 @@ class MetaAgent:
             added_tasks=added_tasks,
         )
         return updated_plan, updated_tasks, rev
+
+    def assign_models(
+        self,
+        *,
+        plan: FormationPlan,
+        requirement: IntelligenceRequirement,
+        model_registry: ModelRegistry | None = None,
+        strategy: RoutingStrategy = RoutingStrategy.RESOURCE_CONSTRAINED,
+        hardware_budget: HardwareBudget | None = None,
+    ) -> dict[str, RoutingDecision]:
+        """Assign bounded models to selected agents via AdaptiveModelRouter (§15)."""
+        router = AdaptiveModelRouter(model_registry or ModelRegistry())
+        bgt = hardware_budget or HardwareBudget()
+        assignments: dict[str, RoutingDecision] = {}
+        for agent_id in plan.selected_agents:
+            defn = self.registry.get(agent_id)
+            if defn is None:
+                continue
+            task_type = defn.supported_task_types[0] if defn.supported_task_types else "mission_synthesis"
+            assignments[agent_id] = router.route(
+                RoutingRequest(
+                    agent_role=defn.role,
+                    task_type=task_type,
+                    task_complexity=requirement.task_complexity,
+                    context_size=min(2048, bgt.max_context_size),
+                    strategy=strategy,
+                    budget=bgt,
+                )
+            )
+        return assignments

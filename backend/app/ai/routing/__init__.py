@@ -1,5 +1,6 @@
 """Phase 6 Adaptive Model Intelligence & Compute-Aware Inference package."""
 from app.ai.routing.adapters import LlamaCppModelAdapter, MockModelProvider
+from app.ai.routing.budget import BudgetReservation, HardwareBudgetEnforcer
 from app.ai.routing.contracts import (
     HardwareBudget,
     ModelAvailability,
@@ -24,9 +25,11 @@ from app.ai.routing.router import AdaptiveModelRouter
 
 __all__ = [
     "AdaptiveModelRouter",
+    "BudgetReservation",
     "DatasetPipeline",
     "DatasetSplit",
     "HardwareBudget",
+    "HardwareBudgetEnforcer",
     "LlamaCppModelAdapter",
     "LoRAExperimentConfig",
     "MockModelProvider",

@@ -106,6 +106,7 @@ class ModelInferenceTrace(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     trace_id: str
+    orchestration_run_id: str | None = None
     model_id: str
     provider: str
     model_version: str
@@ -116,10 +117,17 @@ class ModelInferenceTrace(BaseModel):
     context_size: int = Field(ge=0)
     input_tokens: int = Field(ge=0)
     output_tokens: int = Field(ge=0)
+    token_source: str = "ESTIMATED"  # "MEASURED" | "ESTIMATED"
     latency_ms: float = Field(ge=0.0)
     measured_memory_mb: float | None = None
+    memory_source: str = "ESTIMATED"  # "MEASURED" | "ESTIMATED" | "UNAVAILABLE"
     estimated_compute_cost: float = Field(ge=0.0)
     fallback_used: bool = False
+    fallback_reason: str | None = None
+    budget_exhaustion_reason: str | None = None
+    budget_before: dict[str, Any] | None = None
+    budget_after: dict[str, Any] | None = None
+    status: str = "SUCCESS"  # "SUCCESS" | "FALLBACK" | "REFUSED" | "TIMEOUT" | "FAILED"
     validation_result: str = "VALID"
     failure_reason: str | None = None
     quantization: str = "NONE"

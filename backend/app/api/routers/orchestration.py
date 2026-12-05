@@ -143,6 +143,22 @@ def run_orchestration(
             payload=trace.model_dump(mode="json"),
         )
     )
+    for mt in trace.model_traces:
+        session.add(
+            orm.ModelInferenceTraceRow(
+                trace_id=mt["trace_id"],
+                model_id=mt["model_id"],
+                provider=mt["provider"],
+                agent_id=mt["agent_id"],
+                mission_id=mt["mission_id"],
+                task_type=mt["task_type"],
+                routing_strategy=mt["routing_strategy"],
+                fallback_used=bool(mt.get("fallback_used", False)),
+                validation_result=mt.get("validation_result", "VALID"),
+                timestamp=mt["timestamp"],
+                payload=mt,
+            )
+        )
     session.flush()
 
     runtime.bus.emit(
