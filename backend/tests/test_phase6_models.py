@@ -180,3 +180,56 @@ def test_models_api_rbac_and_trace_persistence(tmp_path, monkeypatch) -> None:
     reset_application()
     reset_engine()
     get_settings.cache_clear()
+
+
+def test_meta_agent_model_assignment_and_failure_modes() -> None:
+    from app.ai.context import ContextAssembler
+    from app.ai.formation import MetaAgent
+    from app.domain.mission import Mission, MissionGoal
+    from app.domain.spacecraft import (
+        AttitudeState,
+        CommunicationState,
+        OrbitState,
+        PayloadState,
+        PowerState,
+        SpacecraftState,
+        ThermalState,
+    )
+
+    st = SpacecraftState(
+        spacecraft_id="SC-1",
+        timestamp=utc_now_iso(),
+        sim_time_s=0.0,
+        orbit=OrbitState(altitude_m=550_000.0, inclination_rad=0.9, period_s=5700.0, phase_rad=0.0, epoch_s=0.0),
+        attitude=AttitudeState(),
+        power=PowerState(
+            battery_soc=0.9,
+            battery_capacity_wh=1000.0,
+            battery_energy_wh=900.0,
+            generation_w=120.0,
+            consumption_w=60.0,
+        ),
+        thermal=ThermalState(temperature_k=293.0, limit_k=330.0),
+        comms=CommunicationState(bandwidth_bps=1_000_000.0, latency_s=0.1),
+        payload=PayloadState(),
+    )
+    m = Mission(mission_id="m-p6", spacecraft_id="SC-1", goal=MissionGoal(objective="Obs"), created_at=utc_now_iso())
+    ctx = ContextAssembler().assemble(state=st, mission=m)
+    meta = MetaAgent()
+    req = meta.analyze_requirements(ctx)
+    plan = meta.form_team(requirement=req, context=ctx)
+    assignments = meta.assign_models(plan=plan, requirement=req)
+    assert set(assignments.keys()) == set(plan.selected_agents)
+
+    # Context overflow / VRAM exhaustion falls back cleanly to deterministic baseline
+    router = AdaptiveModelRouter(ModelRegistry())
+    ovf = router.route(
+        RoutingRequest(
+            agent_role="mission_synthesis",
+            task_type="mission_synthesis",
+            context_size=65536,
+            budget=HardwareBudget(max_vram_mb=128, max_context_size=4096),
+        )
+    )
+    assert ovf.used_deterministic_fallback is True
+    assert ovf.selected_model_id == "orbitx-deterministic-baseline"
