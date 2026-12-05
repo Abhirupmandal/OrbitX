@@ -32,6 +32,7 @@ from app.api.routers import (
     health,
     intelligence,
     missions,
+    orchestration,
     scenarios,
     simulation,
     tools,
@@ -91,6 +92,7 @@ def create_app() -> FastAPI:
     app.include_router(tools.router)
     app.include_router(agents.router)
     app.include_router(ai.router)
+    app.include_router(orchestration.router)
     app.include_router(scenarios.router)
     app.include_router(simulation.router)
     app.include_router(missions.router)

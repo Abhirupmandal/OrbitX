@@ -1,0 +1,283 @@
+"""Controlled, trusted AgentRegistry (Phase 5 §4–5).
+
+Agent definitions are immutable application configuration. The Meta-Agent may
+select from enabled definitions, but cannot register arbitrary executable code
+or escalate permissions.
+"""
+from __future__ import annotations
+
+from app.ai.contracts import AiPermissionLevel
+from app.ai.formation.contracts import AgentDefinition
+
+
+def _default_definitions() -> tuple[AgentDefinition, ...]:
+    ro = [AiPermissionLevel.READ_ONLY]
+    ro_prop = [AiPermissionLevel.READ_ONLY, AiPermissionLevel.PROPOSAL_ONLY]
+    ro_sim = [AiPermissionLevel.READ_ONLY, AiPermissionLevel.SIMULATION_ONLY]
+    return (
+        AgentDefinition(
+            agent_id="agent.mission_reasoning",
+            name="Mission Reasoning Agent",
+            role="mission_synthesis_and_proposal",
+            description="Synthesizes specialist findings into an inert DecisionProposal.",
+            capabilities=["mission_analysis", "decision_proposal", "situation_explanation"],
+            supported_task_types=["mission_synthesis"],
+            supported_subsystems=["MISSION", "PAYLOAD"],
+            required_inputs=["ai_context", "specialist_outputs"],
+            expected_outputs=["DecisionProposal"],
+            tools=["get_spacecraft_state", "create_action_proposal"],
+            permissions=ro_prop,
+            risk_ceiling="READ",
+            model_requirements={"local_preferred": True, "max_params_b": 4},
+            estimated_token_budget=800,
+            estimated_latency_ms=120.0,
+            estimated_compute_cost=1.5,
+            activation_conditions=["always_required_for_proposal"],
+            limitations=["proposal_only", "cannot_execute"],
+        ),
+        AgentDefinition(
+            agent_id="agent.orbit_analysis",
+            name="Orbit Analysis Agent",
+            role="orbit_and_visibility_analyst",
+            description="Evaluates orbital propagation and target visibility windows.",
+            capabilities=["orbit_analysis", "visibility_analysis"],
+            supported_task_types=["orbit_check"],
+            supported_subsystems=["ORBIT", "PAYLOAD"],
+            required_inputs=["orbit_state"],
+            expected_outputs=["SpecialistOutput"],
+            tools=["propagate_orbit", "check_target_visibility"],
+            permissions=ro,
+            risk_ceiling="READ",
+            model_requirements={"local_preferred": True},
+            estimated_token_budget=450,
+            estimated_latency_ms=60.0,
+            estimated_compute_cost=1.0,
+            activation_conditions=["nominal_observation", "orbit_maneuver"],
+            limitations=["uses_lightweight_kinematic_propagator"],
+        ),
+        AgentDefinition(
+            agent_id="agent.power_analysis",
+            name="Power Analysis Agent",
+            role="power_margin_analyst",
+            description="Evaluates battery SoC, solar generation, and eclipse power margins.",
+            capabilities=["power_analysis", "energy_budgeting"],
+            supported_task_types=["power_check"],
+            supported_subsystems=["POWER"],
+            required_inputs=["power_state"],
+            expected_outputs=["SpecialistOutput"],
+            tools=["calculate_power", "get_spacecraft_state"],
+            permissions=ro,
+            risk_ceiling="READ",
+            model_requirements={"local_preferred": True},
+            estimated_token_budget=450,
+            estimated_latency_ms=55.0,
+            estimated_compute_cost=1.0,
+            activation_conditions=["always_for_state_changing_or_power_anomaly"],
+            limitations=["cannot_override_battery_floor"],
+        ),
+        AgentDefinition(
+            agent_id="agent.telemetry_analysis",
+            name="Telemetry Analysis Agent",
+            role="telemetry_and_anomaly_analyst",
+            description="Inspects Phase 3 telemetry signals, data quality, and anomaly trends.",
+            capabilities=["telemetry_analysis", "anomaly_inspection"],
+            supported_task_types=["telemetry_check"],
+            supported_subsystems=["TELEMETRY", "POWER", "THERMAL", "COMMS", "ATTITUDE"],
+            required_inputs=["telemetry_context"],
+            expected_outputs=["SpecialistOutput"],
+            tools=["get_telemetry_summary", "get_active_anomalies", "get_health_summary"],
+            permissions=ro,
+            risk_ceiling="READ",
+            model_requirements={"local_preferred": True},
+            estimated_token_budget=500,
+            estimated_latency_ms=50.0,
+            estimated_compute_cost=1.0,
+            activation_conditions=["anomaly_present", "stale_or_missing_telemetry"],
+            limitations=["cannot_modify_telemetry_quality"],
+        ),
+        AgentDefinition(
+            agent_id="agent.fault_diagnosis",
+            name="Fault Diagnosis Agent",
+            role="incident_and_fault_diagnostician",
+            description="Correlates active incidents and anomalies into evidence-backed fault hypotheses.",
+            capabilities=["fault_diagnosis", "incident_correlation"],
+            supported_task_types=["fault_diagnosis"],
+            supported_subsystems=["POWER", "THERMAL", "COMMS", "ATTITUDE", "FAULT"],
+            required_inputs=["incident_context", "anomalies"],
+            expected_outputs=["SpecialistOutput"],
+            tools=["get_active_incidents", "get_active_anomalies", "get_health_summary"],
+            permissions=ro,
+            risk_ceiling="READ",
+            model_requirements={"local_preferred": True},
+            estimated_token_budget=600,
+            estimated_latency_ms=70.0,
+            estimated_compute_cost=1.2,
+            activation_conditions=["incident_active", "low_battery", "thermal_overheat", "comms_loss"],
+            limitations=["hypotheses_only_not_authoritative"],
+        ),
+        AgentDefinition(
+            agent_id="agent.safety_review",
+            name="Safety Review Agent",
+            role="advisory_safety_reviewer",
+            description="Reviews candidate actions against safety context and policy constraints (advisory only).",
+            capabilities=["safety_review", "constraint_audit"],
+            supported_task_types=["safety_review"],
+            supported_subsystems=["SAFETY"],
+            required_inputs=["safety_context", "specialist_outputs"],
+            expected_outputs=["SpecialistOutput"],
+            tools=["get_spacecraft_state", "get_health_summary"],
+            permissions=ro,
+            risk_ceiling="READ",
+            model_requirements={"local_preferred": True},
+            estimated_token_budget=500,
+            estimated_latency_ms=50.0,
+            estimated_compute_cost=1.0,
+            activation_conditions=["high_risk", "incident_active", "risk_aware_strategy"],
+            limitations=["advisory_only_cannot_approve_or_bypass_gate"],
+        ),
+        AgentDefinition(
+            agent_id="agent.thermal_analysis",
+            name="Thermal Analysis Agent",
+            role="thermal_margin_analyst",
+            description="Evaluates spacecraft temperature margins against thermal limits.",
+            capabilities=["thermal_analysis"],
+            supported_task_types=["thermal_check"],
+            supported_subsystems=["THERMAL"],
+            required_inputs=["thermal_state"],
+            expected_outputs=["SpecialistOutput"],
+            tools=["get_spacecraft_state", "get_health_summary"],
+            permissions=ro,
+            risk_ceiling="READ",
+            model_requirements={"local_preferred": True},
+            estimated_token_budget=400,
+            estimated_latency_ms=45.0,
+            estimated_compute_cost=0.8,
+            activation_conditions=["thermal_anomaly", "multi_fault"],
+            limitations=["uses_lumped_thermal_state"],
+        ),
+        AgentDefinition(
+            agent_id="agent.attitude_analysis",
+            name="Attitude Analysis Agent",
+            role="attitude_and_pointing_analyst",
+            description="Evaluates quaternion validity, angular rates, and pointing state.",
+            capabilities=["attitude_analysis"],
+            supported_task_types=["attitude_check"],
+            supported_subsystems=["ATTITUDE"],
+            required_inputs=["attitude_state"],
+            expected_outputs=["SpecialistOutput"],
+            tools=["get_spacecraft_state"],
+            permissions=ro,
+            risk_ceiling="READ",
+            model_requirements={"local_preferred": True},
+            estimated_token_budget=400,
+            estimated_latency_ms=45.0,
+            estimated_compute_cost=0.8,
+            activation_conditions=["attitude_degradation", "multi_fault"],
+            limitations=["read_only_attitude_check"],
+        ),
+        AgentDefinition(
+            agent_id="agent.comms_analysis",
+            name="Communication Analysis Agent",
+            role="comms_link_analyst",
+            description="Evaluates link status, bandwidth, latency, and packet loss constraints.",
+            capabilities=["comms_analysis"],
+            supported_task_types=["comms_check"],
+            supported_subsystems=["COMMS"],
+            required_inputs=["communication_state"],
+            expected_outputs=["SpecialistOutput"],
+            tools=["get_spacecraft_state", "get_health_summary"],
+            permissions=ro,
+            risk_ceiling="READ",
+            model_requirements={"local_preferred": True},
+            estimated_token_budget=400,
+            estimated_latency_ms=45.0,
+            estimated_compute_cost=0.8,
+            activation_conditions=["comms_loss", "multi_fault"],
+            limitations=["cannot_reconfigure_radios"],
+        ),
+        AgentDefinition(
+            agent_id="agent.simulation_analysis",
+            name="Simulation Analysis Agent",
+            role="what_if_simulation_analyst",
+            description="Runs non-mutating what-if action simulations via AiToolBroker.",
+            capabilities=["simulation_analysis"],
+            supported_task_types=["simulation_check"],
+            supported_subsystems=["SIMULATION", "ORBIT", "POWER"],
+            required_inputs=["ai_context"],
+            expected_outputs=["SpecialistOutput"],
+            tools=["simulate_action", "get_spacecraft_state"],
+            permissions=ro_sim,
+            risk_ceiling="READ",
+            model_requirements={"local_preferred": True},
+            estimated_token_budget=550,
+            estimated_latency_ms=80.0,
+            estimated_compute_cost=1.2,
+            activation_conditions=["state_changing_proposal", "multi_fault"],
+            limitations=["advisory_simulation_does_not_replace_gate"],
+        ),
+        AgentDefinition(
+            agent_id="agent.critic",
+            name="Critic Agent",
+            role="reasoning_critic",
+            description="Challenges unsupported claims, contradictions, and missing evidence.",
+            capabilities=["critic_review"],
+            supported_task_types=["critic_review"],
+            supported_subsystems=["COGNITION"],
+            required_inputs=["team_result"],
+            expected_outputs=["CriticReport"],
+            tools=[],
+            permissions=ro,
+            risk_ceiling="READ",
+            model_requirements={"local_preferred": True},
+            estimated_token_budget=350,
+            estimated_latency_ms=40.0,
+            estimated_compute_cost=0.7,
+            activation_conditions=["post_aggregation_review"],
+            limitations=["cannot_approve_or_execute"],
+        ),
+        AgentDefinition(
+            agent_id="agent.verification",
+            name="Verification Agent",
+            role="proposal_verifier",
+            description="Verifies proposal structure, evidence refs, and permission boundaries.",
+            capabilities=["proposal_verification"],
+            supported_task_types=["verification_review"],
+            supported_subsystems=["SAFETY", "COGNITION"],
+            required_inputs=["team_result", "decision_proposal"],
+            expected_outputs=["VerificationReport"],
+            tools=["get_spacecraft_state"],
+            permissions=ro,
+            risk_ceiling="READ",
+            model_requirements={"local_preferred": True},
+            estimated_token_budget=350,
+            estimated_latency_ms=40.0,
+            estimated_compute_cost=0.7,
+            activation_conditions=["post_critic_verification"],
+            limitations=["cannot_approve_or_execute"],
+        ),
+    )
+
+
+class ControlledAgentRegistry:
+    """Read-only controlled registry of approved Phase 5 agent definitions."""
+
+    def __init__(self, definitions: tuple[AgentDefinition, ...] | None = None) -> None:
+        defs = definitions if definitions is not None else _default_definitions()
+        self._agents: dict[str, AgentDefinition] = {d.agent_id: d for d in defs}
+
+    def all(self, *, enabled_only: bool = False) -> list[AgentDefinition]:
+        items = [self._agents[k] for k in sorted(self._agents)]
+        return [a for a in items if a.enabled] if enabled_only else items
+
+    def get(self, agent_id: str) -> AgentDefinition | None:
+        return self._agents.get(agent_id)
+
+    def has(self, agent_id: str) -> bool:
+        return agent_id in self._agents
+
+    def by_capability(self, capability: str, *, enabled_only: bool = True) -> list[AgentDefinition]:
+        return [
+            a
+            for a in self.all(enabled_only=enabled_only)
+            if capability in a.capabilities
+        ]
