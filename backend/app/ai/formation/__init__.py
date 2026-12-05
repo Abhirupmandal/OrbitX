@@ -27,7 +27,7 @@ from app.ai.formation.registry import ControlledAgentRegistry
 from app.ai.formation.requirements import IntelligenceRequirementAnalyzer
 from app.ai.formation.specialists import SpecialistRunner
 from app.ai.formation.task_graph import TaskDependencyGraph, TaskGraphValidationError
-from app.ai.formation.team_engine import DynamicTeamFormationEngine
+from app.ai.formation.team_engine import DynamicTeamFormationEngine, validate_capability_coverage
 
 __all__ = [
     "AgentDefinition",
@@ -38,6 +38,7 @@ __all__ = [
     "CriticAgent",
     "CriticReport",
     "DynamicTeamFormationEngine",
+    "validate_capability_coverage",
     "ExcludedAgent",
     "FormationPlan",
     "IntelligenceRequirement",

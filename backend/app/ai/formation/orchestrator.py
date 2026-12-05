@@ -78,6 +78,8 @@ class MultiAgentOrchestrator:
         budget: ResourceBudget | None = None,
         strategy: TeamFormationStrategy | None = None,
         enable_adaptive_revision: bool = True,
+        enable_critic: bool = True,
+        enable_verification: bool = True,
     ) -> tuple[OrchestrationRunTrace, DecisionProposal]:
         t0 = time.perf_counter()
         res_budget = budget or ResourceBudget()
@@ -175,6 +177,10 @@ class MultiAgentOrchestrator:
             if usage.tokens_used >= res_budget.max_tokens:
                 usage.exhausted = True
                 usage.exhaustion_reason = "max_tokens exceeded"
+                break
+            if usage.model_calls >= res_budget.max_model_calls:
+                usage.exhausted = True
+                usage.exhaustion_reason = "max_model_calls exceeded"
                 break
             if usage.tool_calls >= res_budget.max_tool_calls:
                 usage.exhausted = True
@@ -324,10 +330,11 @@ class MultiAgentOrchestrator:
         )
 
         # 4. Critic & Verification (bounded advisory review)
-        critic_report, conflicts = self._critic.review(team_result=team_result, context=context)
-        team_result = team_result.model_copy(
-            update={"critic_report": critic_report, "conflicts": conflicts}
-        )
+        if enable_critic:
+            critic_report, conflicts = self._critic.review(team_result=team_result, context=context)
+            team_result = team_result.model_copy(
+                update={"critic_report": critic_report, "conflicts": conflicts}
+            )
 
         # 5. Build inert DecisionProposal and validate through Phase 4 ExecutionGate
         proposal = self._build_proposal(
@@ -336,13 +343,14 @@ class MultiAgentOrchestrator:
             team_result=team_result,
             all_refs=all_refs,
         )
-        verif = self._verifier.verify(
-            team_result=team_result,
-            proposal=proposal,
-            context=context,
-            registry=self._agent_registry,
-        )
-        team_result = team_result.model_copy(update={"verification_report": verif})
+        if enable_verification:
+            verif = self._verifier.verify(
+                team_result=team_result,
+                proposal=proposal,
+                context=context,
+                registry=self._agent_registry,
+            )
+            team_result = team_result.model_copy(update={"verification_report": verif})
 
         val_outcome = self._validator.evaluate(
             proposal,
