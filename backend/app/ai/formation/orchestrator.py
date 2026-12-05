@@ -263,7 +263,8 @@ class MultiAgentOrchestrator:
                 for t in batch:
                     reservations[t.task_id] = enforcer.try_reserve(estimated_tokens=t.token_budget)
 
-            with ThreadPoolExecutor(max_workers=min(len(batch), res_budget.max_parallel_tasks)) as pool:
+            pool = ThreadPoolExecutor(max_workers=min(len(batch), res_budget.max_parallel_tasks))
+            try:
                 futures = {}
                 for t in batch:
                     agent_def = self._agent_registry.get(t.assigned_agent_id)
@@ -280,6 +281,7 @@ class MultiAgentOrchestrator:
                         prior_outputs=dict(outputs_by_task),
                     )
 
+                batch_t0 = time.perf_counter()
                 for t in batch:
                     pending_ids.discard(t.task_id)
                     execution_order.append(t.task_id)
@@ -291,12 +293,15 @@ class MultiAgentOrchestrator:
                         if enable_model_routing
                         else t.timeout_s
                     )
+                    elapsed_batch = time.perf_counter() - batch_t0
+                    remaining_timeout = max(0.001, effective_timeout - elapsed_batch)
                     task_t0 = time.perf_counter()
                     out = None
                     trace_status = "SUCCESS"
+                    termination_outcome = "COMPLETED"
                     failure_reason: str | None = None
                     try:
-                        out = futures[t.task_id].result(timeout=effective_timeout)
+                        out = futures[t.task_id].result(timeout=remaining_timeout)
                         usage.tasks_executed += 1
                         usage.model_calls += 1
                         usage.tool_calls += len(out.tools_called)
@@ -308,16 +313,20 @@ class MultiAgentOrchestrator:
                             outputs_by_task[t.task_id] = out
                         else:
                             trace_status = "FAILED"
+                            termination_outcome = "FAILED"
                             failure_reason = out.error or "specialist_failed"
                             records_by_id[t.task_id].status = TaskStatus.FAILED
                             records_by_id[t.task_id].error = failure_reason
                     except FuturesTimeoutError:
+                        futures[t.task_id].cancel()
                         trace_status = "TIMEOUT"
+                        termination_outcome = "THREAD_ABANDONED_ON_TIMEOUT"
                         failure_reason = f"timeout after {effective_timeout}s"
                         records_by_id[t.task_id].status = TaskStatus.TIMED_OUT
                         records_by_id[t.task_id].error = failure_reason
                     except Exception as exc:  # noqa: BLE001
                         trace_status = "FAILED"
+                        termination_outcome = "FAILED"
                         failure_reason = str(exc)
                         records_by_id[t.task_id].status = TaskStatus.FAILED
                         records_by_id[t.task_id].error = failure_reason
@@ -328,20 +337,24 @@ class MultiAgentOrchestrator:
                             dec = model_assignments.get(t.assigned_agent_id)
                             fb_used = (
                                 (not resv.granted)
+                                or (trace_status == "TIMEOUT")
                                 or (dec.used_deterministic_fallback if dec else True)
                                 or bool(assignment_fallback_reason)
                             )
+                            use_det_fb = (not resv.granted) or (trace_status == "TIMEOUT") or (dec is None)
                             model_id = (
                                 "orbitx-deterministic-baseline"
-                                if not resv.granted or dec is None
+                                if use_det_fb
                                 else (dec.selected_model_id or dec.fallback_model_id)
                             )
                             provider = (
                                 "deterministic_fallback"
-                                if not resv.granted or dec is None
+                                if use_det_fb
                                 else (dec.selected_provider or "deterministic_fallback")
                             )
                             mdef = active_model_registry.get(model_id)
+                            if not resv.granted and trace_status == "SUCCESS":
+                                termination_outcome = "BUDGET_DENIED"
                             model_traces.append(
                                 ModelInferenceTrace(
                                     trace_id=new_ulid(),
@@ -366,6 +379,7 @@ class MultiAgentOrchestrator:
                                     fallback_used=fb_used,
                                     fallback_reason=(
                                         resv.exhaustion_reason
+                                        or (failure_reason if trace_status == "TIMEOUT" else None)
                                         or assignment_fallback_reason
                                         or (dec.rationale if fb_used and dec else None)
                                     ),
@@ -377,12 +391,16 @@ class MultiAgentOrchestrator:
                                         if not resv.granted and trace_status == "SUCCESS"
                                         else trace_status
                                     ),
+                                    termination_outcome=termination_outcome,
+                                    execution_boundary="IN_PROCESS_THREAD",
                                     validation_result="VALID" if trace_status == "SUCCESS" else "INVALID",
                                     failure_reason=failure_reason,
                                     quantization=mdef.quantization if mdef else "NONE",
                                     timestamp=utc_now_iso(),
                                 )
                             )
+            finally:
+                pool.shutdown(wait=False, cancel_futures=True)
 
             # Optional bounded adaptive revision if specialist discovered thermal/comms issue not yet covered
             if enable_adaptive_revision and revision_count < self._meta.max_revisions:

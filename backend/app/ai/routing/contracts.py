@@ -128,6 +128,8 @@ class ModelInferenceTrace(BaseModel):
     budget_before: dict[str, Any] | None = None
     budget_after: dict[str, Any] | None = None
     status: str = "SUCCESS"  # "SUCCESS" | "FALLBACK" | "REFUSED" | "TIMEOUT" | "FAILED"
+    termination_outcome: str = "COMPLETED"
+    execution_boundary: str = "IN_PROCESS"
     validation_result: str = "VALID"
     failure_reason: str | None = None
     quantization: str = "NONE"

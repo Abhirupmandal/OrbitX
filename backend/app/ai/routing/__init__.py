@@ -11,6 +11,13 @@ from app.ai.routing.contracts import (
     RoutingStrategy,
 )
 from app.ai.routing.dataset import DatasetPipeline, DatasetSplit, TrainingExample
+from app.ai.routing.executor import (
+    PROVIDER_CAPABILITIES,
+    BoundedExecutionResult,
+    BoundedInferenceExecutor,
+    ProviderTimeoutCapability,
+    run_in_isolated_process,
+)
 from app.ai.routing.experiments import (
     LoRAExperimentConfig,
     Phase6Evaluator,
@@ -25,7 +32,12 @@ from app.ai.routing.router import AdaptiveModelRouter
 
 __all__ = [
     "AdaptiveModelRouter",
+    "BoundedExecutionResult",
+    "BoundedInferenceExecutor",
     "BudgetReservation",
+    "PROVIDER_CAPABILITIES",
+    "ProviderTimeoutCapability",
+    "run_in_isolated_process",
     "DatasetPipeline",
     "DatasetSplit",
     "HardwareBudget",
