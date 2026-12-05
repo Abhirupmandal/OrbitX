@@ -44,6 +44,9 @@ async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
     },
     cache: "no-store",
   });
+  if (res.status === 401) {
+    setAuthToken(null);
+  }
   if (!res.ok) {
     const text = await res.text();
     throw new Error(`API ${path} failed (${res.status}): ${text}`);
@@ -60,8 +63,12 @@ export const api = {
     }),
   me: () => fetchJson<OperatorIdentity>("/auth/me"),
   twinSummary: (spacecraftId = "SC-1") => fetchJson<TwinSummary>(`/twin/${spacecraftId}`),
-  twinState: (spacecraftId = "SC-1") =>
-    fetchJson<SpacecraftStateSnapshot>(`/twin/${spacecraftId}/state`),
+  twinState: async (spacecraftId = "SC-1"): Promise<SpacecraftStateSnapshot> => {
+    const raw = await fetchJson<SpacecraftStateSnapshot | { state: SpacecraftStateSnapshot }>(
+      `/twin/${spacecraftId}/state`
+    );
+    return "state" in raw && raw.state ? raw.state : (raw as SpacecraftStateSnapshot);
+  },
   events: (limit = 100) => fetchJson<BackendEvent[]>(`/events?limit=${limit}`),
   agentCard: () => fetchJson<AgentCard>("/ai/agent-card"),
   proposals: () => fetchJson<DecisionProposal[]>("/ai/proposals"),

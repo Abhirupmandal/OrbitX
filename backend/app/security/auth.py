@@ -50,10 +50,17 @@ class AuthenticatedOperator(BaseModel):
 
 def _resolve_signing_secret(settings: Settings) -> bytes:
     if settings.auth_secret:
+        if len(settings.auth_secret) < 32 and settings.env.lower() not in {"development", "test", "dev"}:
+            raise RuntimeError("ORBITX_AUTH_SECRET must be at least 32 characters in non-dev environments")
         return settings.auth_secret.encode("utf-8")
     if settings.env.lower() in {"development", "test", "dev"}:
         return _EPHEMERAL_DEV_SECRET.encode("utf-8")
     raise RuntimeError("ORBITX_AUTH_SECRET must be set outside development/test")
+
+
+def validate_security_config(settings: Settings) -> None:
+    """Fail closed at startup if production security prerequisites are missing."""
+    _resolve_signing_secret(settings)
 
 
 def hash_password(password: str) -> str:

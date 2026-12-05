@@ -44,8 +44,11 @@ from app.platform.config import Settings
 from app.platform.errors import NotFoundError, ValidationFailure
 from app.platform.events import EventBus, utc_now_iso
 from app.platform.ids import new_ulid
+from app.platform.logging import get_logger
 from app.safety.gate import HumanApprovalContext
 from app.security.auth import AuthenticatedOperator
+
+_log = get_logger("orbitx.approvals")
 
 
 @dataclass(frozen=True)
@@ -140,15 +143,18 @@ class ApprovalService:
         severity: EventSeverity = EventSeverity.INFO,
         payload: dict[str, Any] | None = None,
     ) -> None:
-        bus = EventBus(trace_id=trace_id, session=session, persist=True)
-        bus.emit(
-            event_type,
-            subsystem=EventSubsystem.SAFETY,
-            component="approval_service",
-            mission_id=mission_id,
-            severity=severity,
-            payload=payload or {},
-        )
+        try:
+            bus = EventBus(trace_id=trace_id, session=session, persist=True)
+            bus.emit(
+                event_type,
+                subsystem=EventSubsystem.SAFETY,
+                component="approval_service",
+                mission_id=mission_id,
+                severity=severity,
+                payload=payload or {},
+            )
+        except Exception:  # noqa: BLE001 - event emission failure must not corrupt committed execution state
+            _log.exception("failed to emit event %s for mission %s", event_type.value, mission_id)
 
     def _load_proposal(self, session: Session, proposal_id: str) -> tuple[DecisionProposal, str]:
         row = session.get(orm.AiProposalRow, proposal_id)
@@ -535,6 +541,65 @@ class ApprovalService:
             event_type=EventType.APPROVAL_REVOKED,
             severity=EventSeverity.WARNING,
             payload={"approval_id": row.approval_id, "actor_id": actor.operator_id, "reason": reason},
+        )
+        session.flush()
+        return self._to_request(row)
+
+    def reconcile(
+        self,
+        session: Session,
+        *,
+        approval_id: str,
+        actor: AuthenticatedOperator,
+        target_status: ApprovalStatus = ApprovalStatus.EXECUTION_FAILED,
+        reason: str = "operator reconciled interrupted execution",
+    ) -> ApprovalRequest:
+        """Explicitly reconcile an approval stuck in EXECUTING after a process crash."""
+        row = session.get(orm.ApprovalRequestRow, approval_id)
+        if row is None:
+            raise NotFoundError(f"approval '{approval_id}' not found")
+        current_status = ApprovalStatus(row.status)
+        if current_status != ApprovalStatus.EXECUTING:
+            raise ConflictError(
+                f"only EXECUTING approvals can be reconciled (current: {current_status.value})"
+            )
+        if target_status not in {ApprovalStatus.EXECUTION_FAILED, ApprovalStatus.SAFETY_REJECTED}:
+            raise ValidationFailure("reconcile target_status must be EXECUTION_FAILED or SAFETY_REJECTED")
+
+        payload_copy = dict(row.payload)
+        payload_copy["status"] = target_status.value
+        payload_copy["failure_reason"] = reason
+        row.status = target_status.value
+        row.payload = payload_copy
+
+        ev_type = (
+            EventType.EXECUTION_FAILED
+            if target_status == ApprovalStatus.EXECUTION_FAILED
+            else EventType.EXECUTION_REJECTED
+        )
+        self._audit(
+            session,
+            approval_id=row.approval_id,
+            proposal_id=row.proposal_id,
+            event_type=ev_type.value,
+            actor=actor,
+            from_status=ApprovalStatus.EXECUTING.value,
+            to_status=target_status.value,
+            proposal_hash=row.proposal_hash,
+            detail={"reconciled": True, "reason": reason},
+        )
+        self._emit_event(
+            session,
+            trace_id=row.trace_id,
+            mission_id=row.mission_id,
+            event_type=ev_type,
+            severity=EventSeverity.ERROR,
+            payload={
+                "approval_id": row.approval_id,
+                "proposal_id": row.proposal_id,
+                "reconciled": True,
+                "reason": reason,
+            },
         )
         session.flush()
         return self._to_request(row)

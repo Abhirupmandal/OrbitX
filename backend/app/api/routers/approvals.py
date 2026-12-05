@@ -230,3 +230,26 @@ def execute_approval(
         )
     except (NotFoundError, ConflictError, ValidationFailure) as exc:
         raise _translate_error(exc) from exc
+
+
+@router.post("/{approval_id}/reconcile", response_model=ApprovalRequest)
+def reconcile_approval(
+    approval_id: str,
+    body: DecisionBody | None = None,
+    actor: AuthenticatedOperator = Depends(
+        require_roles(OperatorRole.OPERATOR, OperatorRole.ADMIN)
+    ),
+    svc: ApprovalService = Depends(get_approval_service),
+    session: Session = Depends(get_db),
+) -> ApprovalRequest:
+    """Explicitly reconcile a stuck EXECUTING approval after process interruption."""
+    b = body or DecisionBody()
+    try:
+        return svc.reconcile(
+            session,
+            approval_id=approval_id,
+            actor=actor,
+            reason=b.reason or "operator reconciled interrupted execution",
+        )
+    except (NotFoundError, ConflictError, ValidationFailure) as exc:
+        raise _translate_error(exc) from exc
