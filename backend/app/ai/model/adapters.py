@@ -267,7 +267,7 @@ class OllamaModelAdapter:
             "model": self._ref.model,
             "messages": [{"role": m.role, "content": m.content} for m in request.messages],
             "stream": False,
-            "format": "json",
+            "format": request.response_schema if request.response_schema else "json",
             "options": {
                 "temperature": request.temperature,
                 "num_predict": request.max_tokens,
