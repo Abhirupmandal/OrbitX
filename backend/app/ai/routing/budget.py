@@ -29,6 +29,7 @@ class HardwareBudgetEnforcer:
     _tokens_used: int = 0
     _active_concurrent: int = 0
     _counter: int = 0
+    _released_ids: set[str] = field(default_factory=set, repr=False)
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
@@ -95,9 +96,10 @@ class HardwareBudgetEnforcer:
             )
 
     def release(self, reservation: BudgetReservation, *, actual_tokens: int | None = None) -> dict[str, Any]:
-        """Release concurrency slot and reconcile actual provider-reported tokens."""
+        """Release concurrency slot and reconcile actual provider-reported tokens (idempotent, once)."""
         with self._lock:
-            if reservation.granted:
+            if reservation.granted and reservation.reservation_id not in self._released_ids:
+                self._released_ids.add(reservation.reservation_id)
                 self._active_concurrent = max(0, self._active_concurrent - 1)
                 if actual_tokens is not None:
                     delta = actual_tokens - reservation.reserved_tokens
