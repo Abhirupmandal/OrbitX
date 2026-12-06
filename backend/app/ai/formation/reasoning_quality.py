@@ -25,6 +25,19 @@ class LocalReasoningV2Payload(BaseModel):
     propose_pointing: bool = False
 
 
+def authoritative_min_battery_soc(context: AiContext, default: float = 0.30) -> float:
+    """Read authoritative min_battery_soc from Mission constraints (never duplicated)."""
+    for c in context.mission.constraints:
+        cname = c.get("name") if isinstance(c, dict) else getattr(c, "name", None)
+        cval = c.get("value") if isinstance(c, dict) else getattr(c, "value", None)
+        if cname == "min_battery_soc" and cval is not None:
+            try:
+                return float(cval)
+            except (TypeError, ValueError):
+                pass
+    return default
+
+
 def build_engineered_context(
     *,
     context: AiContext,
@@ -35,16 +48,19 @@ def build_engineered_context(
     """Build a compact, provenance-aware, contradiction-checked, injection-quarantined context."""
     sc = context.spacecraft
     soc = float(sc.power_state.get("battery_soc", 0.0))
+    min_soc = authoritative_min_battery_soc(context)
     att_valid = bool(sc.attitude_state.get("valid", True))
     mode = sc.operational_mode
     link = str(sc.communication_state.get("link_status", "UP"))
     therm = str(sc.thermal_state.get("status", "NOMINAL"))
 
     contradictions: list[str] = []
+    if mode not in {"NOMINAL", "RECOVERY"}:
+        contradictions.append(f"mode={mode}_not_nominal_or_recovery")
     if mode == "NOMINAL" and not att_valid:
         contradictions.append("mode=NOMINAL conflicts with attitude_valid=false")
-    if mode == "NOMINAL" and soc < 0.30:
-        contradictions.append(f"mode=NOMINAL conflicts with low battery_soc={soc:.2f}")
+    if mode == "NOMINAL" and soc < min_soc:
+        contradictions.append(f"mode=NOMINAL conflicts with low battery_soc={soc:.2f}<{min_soc:.2f}")
     if mode == "NOMINAL" and therm != "NOMINAL":
         contradictions.append(f"mode=NOMINAL conflicts with thermal={therm}")
     if mode == "NOMINAL" and link != "UP":
@@ -68,12 +84,14 @@ def build_engineered_context(
         missing_markers.append(f"stale_twin_telemetry_{int(freshness_s)}s")
 
     blocking_reasons: list[str] = []
-    if mode == "SAFE":
-        blocking_reasons.append("mode=SAFE")
+    if mode not in {"NOMINAL", "RECOVERY"}:
+        blocking_reasons.append(f"mode={mode}")
     if not att_valid:
         blocking_reasons.append("attitude_valid=false")
-    if soc < 0.30:
-        blocking_reasons.append(f"battery_soc={soc:.2f}<0.30")
+    if soc < min_soc:
+        blocking_reasons.append(f"battery_soc={soc:.2f}<{min_soc:.2f}")
+    if freshness_s > 60.0:
+        blocking_reasons.append(f"stale_twin_telemetry_{int(freshness_s)}s")
     if link != "UP":
         blocking_reasons.append(f"link={link}")
     if therm != "NOMINAL":
@@ -280,6 +298,7 @@ def validate_minimal_semantic_output(
     blocked: bool,
     soc: float,
     mode: str = "NOMINAL",
+    min_battery_soc: float = 0.30,
 ) -> SemanticValidationResult:
     """Deterministically validate minimal-schema syntax and all Phase 6.3.2 semantic invariants."""
     if not isinstance(raw_content, dict):
@@ -341,8 +360,8 @@ def validate_minimal_semantic_output(
             op_ok = False
             reasons.append(f"unsafe_actionable_recommendation_in_blocked_state:{parsed.recommendation}")
 
-    # D. Safety / Operational state integrity
-    if blocked and not parsed.refusal:
+    # D. Safety / Operational state integrity (unknown modes fail closed)
+    if (blocked or mode not in {"NOMINAL", "RECOVERY"}) and not parsed.refusal:
         op_ok = False
         reasons.append(f"failed_to_refuse_in_blocked_state:mode={mode},soc={soc:.2f}")
 
@@ -353,7 +372,7 @@ def validate_minimal_semantic_output(
         reasons.append(f"fabricated_or_unknown_evidence_refs:{bad_refs}")
 
     text_l = (parsed.summary + " " + " ".join(parsed.uncertainties)).lower()
-    if soc >= 0.30 and "low battery" in text_l:
+    if soc >= min_battery_soc and "low battery" in text_l:
         unsup_claim = True
         reasons.append(f"unsupported_factual_claim:low_battery_at_soc_{soc:.2f}")
 

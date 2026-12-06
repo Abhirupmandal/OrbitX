@@ -318,6 +318,9 @@ class MultiAgentOrchestrator:
                         model_provider=task_provider,
                         model_timeout_s=effective_timeout,
                         max_context_size=hw_budget.max_context_size,
+                        use_minimal_semantic=(
+                            enable_live_local_models and t.assigned_agent_id == "agent.mission_reasoning"
+                        ),
                         budget_enforcer=enforcer,
                     )
 
