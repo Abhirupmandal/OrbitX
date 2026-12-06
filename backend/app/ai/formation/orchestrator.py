@@ -318,6 +318,7 @@ class MultiAgentOrchestrator:
                         model_provider=task_provider,
                         model_timeout_s=effective_timeout,
                         max_context_size=hw_budget.max_context_size,
+                        budget_enforcer=enforcer,
                     )
 
                 batch_t0 = time.perf_counter()

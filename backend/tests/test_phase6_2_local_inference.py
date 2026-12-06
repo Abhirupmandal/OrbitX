@@ -103,6 +103,7 @@ def _run_mr_with_fake(orch, ctx, st, m, rt, fake_adapter, max_context_size=4096)
         model_provider="ollama",
         model_timeout_s=5.0,
         max_context_size=max_context_size,
+        use_structured_v2=False,
     )
 
 
