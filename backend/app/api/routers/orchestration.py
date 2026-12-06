@@ -20,6 +20,7 @@ from app.ai.formation import (
     TaskDefinition,
     TeamFormationStrategy,
 )
+from app.ai.routing import HardwareBudget, ModelRegistry, RoutingStrategy
 from app.ai.service import AiService
 from app.api.dependencies import get_application, get_db, get_twin_service
 from app.api.routers.ai import get_ai_service
@@ -56,6 +57,9 @@ class RunOrchestrationRequest(BaseModel):
     budget: ResourceBudget = Field(default_factory=ResourceBudget)
     anomalies: list[dict[str, Any]] = Field(default_factory=list)
     incidents: list[dict[str, Any]] = Field(default_factory=list)
+    enable_live_local_models: bool = False
+    routing_strategy: RoutingStrategy | None = None
+    hardware_budget: HardwareBudget | None = None
 
 
 class RunOrchestrationResponse(BaseModel):
@@ -78,6 +82,12 @@ def run_orchestration(
     session: Session = Depends(get_db),
 ) -> RunOrchestrationResponse:
     """Execute Meta-Agent dynamic team formation and multi-agent orchestration (proposal-only)."""
+    if req.enable_live_local_models and _actor.role != OperatorRole.ADMIN:
+        raise HTTPException(
+            status_code=403,
+            detail="Only ADMIN operators may enable live local model inference on /orchestration/run.",
+        )
+
     if not twin_service.has_twin(req.spacecraft_id):
         twin_service.engine_for(req.spacecraft_id)
     twin = twin_service.current(req.spacecraft_id)
@@ -112,6 +122,16 @@ def run_orchestration(
         payload={"objective": req.objective},
     )
 
+    model_registry = ModelRegistry()
+    if req.enable_live_local_models:
+        model_registry.probe_ollama()
+
+    resolved_routing_strategy = req.routing_strategy or (
+        RoutingStrategy.QUALITY_FIRST
+        if req.enable_live_local_models
+        else RoutingStrategy.RESOURCE_CONSTRAINED
+    )
+
     orch = MultiAgentOrchestrator(
         tool_registry=app.registry,
         agent_registry=ControlledAgentRegistry(),
@@ -125,6 +145,10 @@ def run_orchestration(
         executor_card=executor_card,
         budget=req.budget,
         strategy=req.strategy,
+        enable_live_local_models=req.enable_live_local_models,
+        model_registry=model_registry,
+        routing_strategy=resolved_routing_strategy,
+        hardware_budget=req.hardware_budget,
     )
 
     proposal = ApprovalService.persist_proposal(session, proposal)
