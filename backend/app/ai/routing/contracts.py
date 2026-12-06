@@ -125,6 +125,8 @@ class ModelInferenceTrace(BaseModel):
     fallback_used: bool = False
     fallback_reason: str | None = None
     budget_exhaustion_reason: str | None = None
+    requested_budget: dict[str, Any] | None = None
+    effective_budget: dict[str, Any] | None = None
     budget_before: dict[str, Any] | None = None
     budget_after: dict[str, Any] | None = None
     status: str = "SUCCESS"  # "SUCCESS" | "FALLBACK" | "REFUSED" | "TIMEOUT" | "FAILED"

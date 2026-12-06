@@ -1,6 +1,11 @@
 """Phase 6 Adaptive Model Intelligence & Compute-Aware Inference package."""
 from app.ai.routing.adapters import LlamaCppModelAdapter, MockModelProvider
-from app.ai.routing.budget import BudgetReservation, HardwareBudgetEnforcer
+from app.ai.routing.budget import (
+    SERVER_APPROVED_HARDWARE_BUDGET,
+    BudgetReservation,
+    HardwareBudgetEnforcer,
+    clamp_hardware_budget,
+)
 from app.ai.routing.contracts import (
     HardwareBudget,
     ModelAvailability,
@@ -38,6 +43,8 @@ __all__ = [
     "BudgetReservation",
     "PROVIDER_CAPABILITIES",
     "ProviderTimeoutCapability",
+    "SERVER_APPROVED_HARDWARE_BUDGET",
+    "clamp_hardware_budget",
     "probe_gpu_memory_mb",
     "run_in_isolated_process",
     "DatasetPipeline",

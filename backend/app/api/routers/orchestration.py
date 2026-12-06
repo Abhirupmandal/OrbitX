@@ -20,7 +20,7 @@ from app.ai.formation import (
     TaskDefinition,
     TeamFormationStrategy,
 )
-from app.ai.routing import HardwareBudget, ModelRegistry, RoutingStrategy
+from app.ai.routing import HardwareBudget, ModelRegistry, RoutingStrategy, clamp_hardware_budget
 from app.ai.service import AiService
 from app.api.dependencies import get_application, get_db, get_twin_service
 from app.api.routers.ai import get_ai_service
@@ -122,6 +122,11 @@ def run_orchestration(
         payload={"objective": req.objective},
     )
 
+    try:
+        effective_budget, requested_budget_dict, _ = clamp_hardware_budget(req.hardware_budget)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     model_registry = ModelRegistry()
     if req.enable_live_local_models:
         model_registry.probe_ollama()
@@ -148,7 +153,8 @@ def run_orchestration(
         enable_live_local_models=req.enable_live_local_models,
         model_registry=model_registry,
         routing_strategy=resolved_routing_strategy,
-        hardware_budget=req.hardware_budget,
+        hardware_budget=effective_budget if req.hardware_budget is not None else None,
+        requested_hardware_budget=requested_budget_dict,
     )
 
     proposal = ApprovalService.persist_proposal(session, proposal)

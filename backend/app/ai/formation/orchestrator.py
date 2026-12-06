@@ -94,6 +94,7 @@ class MultiAgentOrchestrator:
         model_registry: ModelRegistry | None = None,
         routing_strategy: RoutingStrategy = RoutingStrategy.RESOURCE_CONSTRAINED,
         hardware_budget: HardwareBudget | None = None,
+        requested_hardware_budget: dict | None = None,
     ) -> tuple[OrchestrationRunTrace, DecisionProposal]:
         t0 = time.perf_counter()
         res_budget = budget or ResourceBudget()
@@ -468,6 +469,8 @@ class MultiAgentOrchestrator:
                                         or (dec.rationale if fb_used and dec else None)
                                     ),
                                     budget_exhaustion_reason=resv.exhaustion_reason,
+                                    requested_budget=requested_hardware_budget,
+                                    effective_budget=hw_budget.model_dump(mode="json"),
                                     budget_before=resv.budget_before,
                                     budget_after=budget_after,
                                     status=(
