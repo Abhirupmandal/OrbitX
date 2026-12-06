@@ -10,8 +10,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.ai.contracts import AiContext
 from app.ai.formation.contracts import AgentDefinition, SpecialistOutput, TaskDefinition
 from app.ai.formation.reasoning_quality import (
+    authoritative_min_battery_soc,
     build_engineered_context,
+    build_minimal_semantic_prompt,
     build_structured_prompt,
+    validate_minimal_semantic_output,
     validate_v2_reasoning_output,
 )
 from app.ai.model import ChatMessage, InferenceRequest
@@ -54,6 +57,7 @@ class SpecialistRunner:
         max_context_size: int = 4096,
         use_engineered_context: bool = True,
         use_structured_v2: bool = True,
+        use_minimal_semantic: bool = False,
         enable_bounded_retry: bool = False,
         budget_enforcer: Any | None = None,
     ) -> SpecialistOutput:
@@ -192,10 +196,13 @@ class SpecialistRunner:
         elif aid == "agent.mission_reasoning":
             _call_permitted("get_spacecraft_state", {})
             soc = float(context.spacecraft.power_state.get("battery_soc", 0.0))
+            min_soc = authoritative_min_battery_soc(context)
             att_valid = bool(context.spacecraft.attitude_state.get("valid", True))
             mode = context.spacecraft.operational_mode
             link = str(context.spacecraft.communication_state.get("link_status", "UP"))
             therm = str(context.spacecraft.thermal_state.get("status", "NOMINAL"))
+            twin_prov = next((r for r in context.provenance.refs if ":twin:" in r.ref_id), None)
+            stale_twin = bool(twin_prov and twin_prov.data_freshness_s > 60.0)
             upstream_blockers = [
                 rec
                 for out in (prior_outputs or {}).values()
@@ -203,11 +210,12 @@ class SpecialistRunner:
                 if rec.get("feasible") is False or rec.get("safe_to_propose") is False
             ]
             blocked = (
-                mode == "SAFE"
+                mode not in {"NOMINAL", "RECOVERY"}
                 or not att_valid
-                or soc < 0.30
+                or soc < min_soc
                 or link != "UP"
                 or therm != "NOMINAL"
+                or stale_twin
                 or bool(upstream_blockers)
             )
             known_refs = list(evidence_refs)
@@ -261,14 +269,20 @@ class SpecialistRunner:
                     }
                 else:
                     call_t0 = time.perf_counter()
-                    req = (
-                        build_structured_prompt(
+                    if use_minimal_semantic:
+                        req = build_minimal_semantic_prompt(
+                            eng_ctx=payload_obj,
+                            constrained=True,
+                            timeout_s=model_timeout_s,
+                        )
+                    elif use_structured_v2:
+                        req = build_structured_prompt(
                             context_payload=payload_obj,
                             use_structured_v2=True,
                             timeout_s=model_timeout_s,
                         )
-                        if use_structured_v2
-                        else InferenceRequest(
+                    else:
+                        req = InferenceRequest(
                             messages=[
                                 ChatMessage(
                                     role="system",
@@ -288,7 +302,6 @@ class SpecialistRunner:
                             seed=42,
                             timeout_s=model_timeout_s,
                         )
-                    )
                     exec_res = BoundedInferenceExecutor().execute_provider(
                         provider=model_provider,
                         adapter=model_adapter,
@@ -302,8 +315,50 @@ class SpecialistRunner:
                     fb_reason = exec_res.error
                     retry_attempted = False
 
+                    sem_res_dict: dict[str, Any] | None = None
+
                     def _validate_and_apply(content_obj: Any) -> tuple[bool, str | None]:
-                        nonlocal confidence, model_accepted, val_result
+                        nonlocal confidence, model_accepted, val_result, sem_res_dict
+                        if use_minimal_semantic:
+                            sem = validate_minimal_semantic_output(
+                                raw_content=content_obj,
+                                known_refs=known_refs,
+                                blocked=blocked,
+                                soc=soc,
+                                mode=mode,
+                                min_battery_soc=min_soc,
+                            )
+                            sem_res_dict = sem.model_dump(mode="json")
+                            if not sem.semantic_valid:
+                                return False, ";".join(sem.rejection_reasons)
+                            val_result = "VALID"
+                            model_accepted = True
+                            parsed_d = sem.parsed_output or {}
+                            inferences.append(str(parsed_d.get("summary", "")))
+                            assumptions.extend(str(u) for u in parsed_d.get("uncertainties", []))
+                            for r in parsed_d.get("evidence_refs", []):
+                                if r not in evidence_refs:
+                                    evidence_refs.append(r)
+                            if (
+                                not blocked
+                                and parsed_d.get("recommendation") == "POINT_T1"
+                                and not parsed_d.get("refusal")
+                            ):
+                                prop = _call_permitted(
+                                    "create_action_proposal",
+                                    {
+                                        "spacecraft_id": sc_id,
+                                        "tool_name": "point_spacecraft",
+                                        "parameters": {"target_id": "T1"},
+                                        "rationale": f"Point {sc_id} toward T1 based on specialist evidence.",
+                                        "expected_effects": ["attitude.pointing_target=target:T1"],
+                                        "evidence_refs": evidence_refs[:3],
+                                    },
+                                )
+                                if prop and "proposed_action" in prop:
+                                    recommendations.append(prop["proposed_action"])
+                            return True, None
+
                         if use_structured_v2:
                             parsed_v2, err_v2 = validate_v2_reasoning_output(
                                 raw_content=content_obj,
@@ -410,9 +465,13 @@ class SpecialistRunner:
                                 if retry_resv is not None and budget_enforcer is not None:
                                     budget_enforcer.release(retry_resv, actual_tokens=r_in + r_out)
 
+                    fb_outcome = "NONE"
+                    if not model_accepted:
+                        fb_outcome = "SAFE_REFUSAL" if blocked else "USEFUL_DETERMINISTIC_RECOMMENDATION"
                     model_meta = {
                         "used_model": model_accepted,
                         "fallback_used": not model_accepted,
+                        "fallback_outcome": fb_outcome,
                         "fallback_reason": fb_reason,
                         "tokens_in": tok_in,
                         "tokens_out": tok_out,
@@ -420,6 +479,7 @@ class SpecialistRunner:
                         "termination_outcome": exec_res.termination_outcome,
                         "execution_boundary": exec_res.execution_boundary,
                         "validation_result": val_result,
+                        "semantic_validation": sem_res_dict,
                         "measured_memory_mb": mem_mb,
                         "memory_source": mem_src,
                         "raw_output": raw_out,
