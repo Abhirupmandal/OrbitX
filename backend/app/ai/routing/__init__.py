@@ -16,6 +16,7 @@ from app.ai.routing.executor import (
     BoundedExecutionResult,
     BoundedInferenceExecutor,
     ProviderTimeoutCapability,
+    probe_gpu_memory_mb,
     run_in_isolated_process,
 )
 from app.ai.routing.experiments import (
@@ -37,6 +38,7 @@ __all__ = [
     "BudgetReservation",
     "PROVIDER_CAPABILITIES",
     "ProviderTimeoutCapability",
+    "probe_gpu_memory_mb",
     "run_in_isolated_process",
     "DatasetPipeline",
     "DatasetSplit",

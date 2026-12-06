@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import multiprocessing
 import queue
+import subprocess
 import time
 from dataclasses import dataclass
 from typing import Any, Callable
@@ -156,6 +157,24 @@ def _infer_adapter_in_process(adapter: Any, request_data: dict[str, Any]) -> dic
     req = InferenceRequest.model_validate(request_data)
     resp: InferenceResponse = adapter.infer(req)
     return resp.model_dump(mode="json")
+
+
+def probe_gpu_memory_mb() -> tuple[float | None, str]:
+    """Query host GPU VRAM usage via nvidia-smi without fabricating values."""
+    try:
+        proc = subprocess.run(
+            ["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
+            capture_output=True,
+            text=True,
+            timeout=1.5,
+            check=False,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            first_line = proc.stdout.strip().splitlines()[0].strip()
+            return float(first_line), "MEASURED"
+    except Exception:  # noqa: BLE001
+        pass
+    return None, "UNAVAILABLE"
 
 
 class BoundedInferenceExecutor:

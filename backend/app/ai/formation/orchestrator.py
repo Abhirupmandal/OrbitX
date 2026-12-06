@@ -36,6 +36,7 @@ from app.ai.formation.meta_agent import MetaAgent
 from app.ai.formation.registry import ControlledAgentRegistry
 from app.ai.formation.specialists import SpecialistRunner
 from app.ai.formation.task_graph import TaskDependencyGraph, TaskGraphValidationError
+from app.ai.model import OllamaModelAdapter
 from app.ai.routing import (
     HardwareBudget,
     HardwareBudgetEnforcer,
@@ -89,6 +90,7 @@ class MultiAgentOrchestrator:
         enable_critic: bool = True,
         enable_verification: bool = True,
         enable_model_routing: bool = True,
+        enable_live_local_models: bool = False,
         model_registry: ModelRegistry | None = None,
         routing_strategy: RoutingStrategy = RoutingStrategy.RESOURCE_CONSTRAINED,
         hardware_budget: HardwareBudget | None = None,
@@ -271,6 +273,39 @@ class MultiAgentOrchestrator:
                     assert agent_def is not None
                     records_by_id[t.task_id].status = TaskStatus.RUNNING
                     records_by_id[t.task_id].attempts += 1
+                    task_adapter = None
+                    task_provider = "deterministic_fallback"
+                    resv = reservations.get(t.task_id)
+                    effective_timeout = (
+                        hw_budget.max_inference_time_s
+                        if (
+                            enable_live_local_models
+                            and enable_model_routing
+                            and t.assigned_agent_id == "agent.mission_reasoning"
+                        )
+                        else (
+                            min(t.timeout_s, hw_budget.max_inference_time_s)
+                            if enable_model_routing
+                            else t.timeout_s
+                        )
+                    )
+                    if (
+                        enable_live_local_models
+                        and enable_model_routing
+                        and t.assigned_agent_id == "agent.mission_reasoning"
+                        and resv is not None
+                        and resv.granted
+                    ):
+                        dec = model_assignments.get(t.assigned_agent_id)
+                        if dec and dec.selected_provider == "ollama" and dec.selected_model_id:
+                            mdef = active_model_registry.get(dec.selected_model_id)
+                            tag = (
+                                mdef.configuration.get("ollama_tag", dec.selected_model_id)
+                                if mdef
+                                else dec.selected_model_id
+                            )
+                            task_adapter = OllamaModelAdapter(model=str(tag))
+                            task_provider = "ollama"
                     futures[t.task_id] = pool.submit(
                         self._specialists.run_task,
                         agent_def=agent_def,
@@ -279,6 +314,10 @@ class MultiAgentOrchestrator:
                         state=state,
                         tool_ctx=tool_ctx,
                         prior_outputs=dict(outputs_by_task),
+                        model_adapter=task_adapter,
+                        model_provider=task_provider,
+                        model_timeout_s=effective_timeout,
+                        max_context_size=hw_budget.max_context_size,
                     )
 
                 batch_t0 = time.perf_counter()
@@ -289,9 +328,17 @@ class MultiAgentOrchestrator:
                     assert agent_def is not None
                     resv = reservations.get(t.task_id)
                     effective_timeout = (
-                        min(t.timeout_s, hw_budget.max_inference_time_s)
-                        if enable_model_routing
-                        else t.timeout_s
+                        hw_budget.max_inference_time_s
+                        if (
+                            enable_live_local_models
+                            and enable_model_routing
+                            and t.assigned_agent_id == "agent.mission_reasoning"
+                        )
+                        else (
+                            min(t.timeout_s, hw_budget.max_inference_time_s)
+                            if enable_model_routing
+                            else t.timeout_s
+                        )
                     )
                     elapsed_batch = time.perf_counter() - batch_t0
                     remaining_timeout = max(0.001, effective_timeout - elapsed_batch)
@@ -332,10 +379,40 @@ class MultiAgentOrchestrator:
                         records_by_id[t.task_id].error = failure_reason
                     finally:
                         if enable_model_routing and resv is not None:
-                            actual_tok = out.tokens_used if out is not None else 0
+                            mi = None
+                            if out is not None:
+                                for fact in out.facts:
+                                    if isinstance(fact, dict) and "model_inference" in fact:
+                                        mi = fact["model_inference"]
+                                        break
+                            if mi is not None:
+                                tok_in = int(mi.get("tokens_in", 0))
+                                tok_out = int(mi.get("output_tokens", mi.get("tokens_out", 0)))
+                                actual_tok = tok_in + tok_out
+                                tok_src = str(mi.get("token_source", "MEASURED"))
+                                mem_mb = mi.get("measured_memory_mb")
+                                mem_src = str(mi.get("memory_source", "UNAVAILABLE"))
+                                val_res = str(mi.get("validation_result", "VALID"))
+                                term_out = str(mi.get("termination_outcome", termination_outcome))
+                                exec_bnd = str(mi.get("execution_boundary", "IN_PROCESS_THREAD"))
+                            else:
+                                actual_tok = out.tokens_used if out is not None else 0
+                                tok_in = actual_tok
+                                tok_out = 0
+                                tok_src = "ESTIMATED"
+                                mem_mb = None
+                                mem_src = None
+                                val_res = "VALID" if trace_status == "SUCCESS" else "INVALID"
+                                term_out = termination_outcome
+                                exec_bnd = "IN_PROCESS_THREAD"
+
                             budget_after = enforcer.release(resv, actual_tokens=actual_tok)
                             dec = model_assignments.get(t.assigned_agent_id)
                             fb_used = (
+                                (not resv.granted)
+                                or (trace_status == "TIMEOUT")
+                                or bool(mi.get("fallback_used")) if mi is not None else False
+                            ) or (
                                 (not resv.granted)
                                 or (trace_status == "TIMEOUT")
                                 or (dec.used_deterministic_fallback if dec else True)
@@ -353,8 +430,10 @@ class MultiAgentOrchestrator:
                                 else (dec.selected_provider or "deterministic_fallback")
                             )
                             mdef = active_model_registry.get(model_id)
+                            if mem_src is None:
+                                mem_src = "ESTIMATED" if mdef else "UNAVAILABLE"
                             if not resv.granted and trace_status == "SUCCESS":
-                                termination_outcome = "BUDGET_DENIED"
+                                term_out = "BUDGET_DENIED"
                             model_traces.append(
                                 ModelInferenceTrace(
                                     trace_id=new_ulid(),
@@ -367,18 +446,19 @@ class MultiAgentOrchestrator:
                                     task_type=t.task_type,
                                     routing_strategy=dec.strategy if dec else routing_strategy,
                                     context_size=min(2048, hw_budget.max_context_size),
-                                    input_tokens=actual_tok,
-                                    output_tokens=0,
-                                    token_source="ESTIMATED",
+                                    input_tokens=tok_in,
+                                    output_tokens=tok_out,
+                                    token_source=tok_src,
                                     latency_ms=round((time.perf_counter() - task_t0) * 1000.0, 3),
-                                    measured_memory_mb=None,
-                                    memory_source="ESTIMATED" if mdef else "UNAVAILABLE",
+                                    measured_memory_mb=mem_mb,
+                                    memory_source=mem_src,
                                     estimated_compute_cost=(
                                         dec.estimated_compute_cost if dec else 0.5
                                     ),
                                     fallback_used=fb_used,
                                     fallback_reason=(
                                         resv.exhaustion_reason
+                                        or (mi.get("fallback_reason") if mi else None)
                                         or (failure_reason if trace_status == "TIMEOUT" else None)
                                         or assignment_fallback_reason
                                         or (dec.rationale if fb_used and dec else None)
@@ -388,12 +468,15 @@ class MultiAgentOrchestrator:
                                     budget_after=budget_after,
                                     status=(
                                         "FALLBACK"
-                                        if not resv.granted and trace_status == "SUCCESS"
+                                        if (
+                                            (not resv.granted or (mi and mi.get("fallback_used")))
+                                            and trace_status == "SUCCESS"
+                                        )
                                         else trace_status
                                     ),
-                                    termination_outcome=termination_outcome,
-                                    execution_boundary="IN_PROCESS_THREAD",
-                                    validation_result="VALID" if trace_status == "SUCCESS" else "INVALID",
+                                    termination_outcome=term_out,
+                                    execution_boundary=exec_bnd,
+                                    validation_result=val_res,
                                     failure_reason=failure_reason,
                                     quantization=mdef.quantization if mdef else "NONE",
                                     timestamp=utc_now_iso(),
