@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.ai.routing import (
     AdaptiveModelRouter,
+    GlobalResourceReservationManager,
     ModelDefinition,
     ModelInferenceTrace,
     ModelRegistry,
@@ -20,8 +21,9 @@ from app.ai.routing import (
     check_lora_qlora_feasibility,
     run_quantization_comparison,
 )
-from app.api.dependencies import get_db
+from app.api.dependencies import get_application, get_db
 from app.platform import orm
+from app.platform.db import get_session_factory
 from app.security import AuthenticatedOperator, OperatorRole, require_roles
 
 router = APIRouter(prefix="/models", tags=["models"])
@@ -42,6 +44,16 @@ def list_models(
 ) -> list[ModelDefinition]:
     """Return all registered models and their current availability."""
     return registry.all()
+
+
+@router.get("/resources")
+def get_global_resource_usage(
+    _actor: AuthenticatedOperator = Depends(require_roles(OperatorRole.ADMIN)),
+    app=Depends(get_application),
+) -> dict[str, Any]:
+    """Read-only administrative view of global inference resource reservations."""
+    mgr = GlobalResourceReservationManager(session_factory=get_session_factory(app.settings))
+    return mgr.snapshot()
 
 
 @router.get("/status", response_model=dict[str, Any])

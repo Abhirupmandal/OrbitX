@@ -129,6 +129,13 @@ class ModelInferenceTrace(BaseModel):
     effective_budget: dict[str, Any] | None = None
     budget_before: dict[str, Any] | None = None
     budget_after: dict[str, Any] | None = None
+    global_reservation_id: str | None = None
+    global_capacity: dict[str, Any] | None = None
+    global_reserved_before: dict[str, Any] | None = None
+    global_reserved_after: dict[str, Any] | None = None
+    global_reservation_outcome: str | None = None
+    global_denial_reason: str | None = None
+    global_release_outcome: str | None = None
     status: str = "SUCCESS"  # "SUCCESS" | "FALLBACK" | "REFUSED" | "TIMEOUT" | "FAILED"
     termination_outcome: str = "COMPLETED"
     execution_boundary: str = "IN_PROCESS"

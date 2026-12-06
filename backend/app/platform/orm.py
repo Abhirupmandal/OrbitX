@@ -431,3 +431,22 @@ class ModelInferenceTraceRow(Base):
     validation_result: Mapped[str] = mapped_column(String(32))
     timestamp: Mapped[str] = mapped_column(String(40), index=True)
     payload: Mapped[dict] = mapped_column(JSON)
+
+
+class GlobalResourceReservationRow(Base):
+    """Cross-request / cross-process global GPU/RAM/concurrency lease (Phase 6.3.3.3)."""
+
+    __tablename__ = "global_resource_reservations"
+
+    reservation_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(String(64), index=True)
+    owner_pid: Mapped[int] = mapped_column(Integer, index=True)
+    model_id: Mapped[str] = mapped_column(String(64), index=True)
+    provider: Mapped[str] = mapped_column(String(32))
+    vram_mb: Mapped[int] = mapped_column(Integer, default=0)
+    ram_mb: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(32), index=True)
+    created_at_epoch: Mapped[float] = mapped_column(Float)
+    expires_at_epoch: Mapped[float] = mapped_column(Float, index=True)
+    released_at_epoch: Mapped[float | None] = mapped_column(Float, nullable=True)
+    created_at: Mapped[str] = mapped_column(String(40))

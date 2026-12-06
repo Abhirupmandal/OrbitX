@@ -40,7 +40,7 @@ from app.api.routers import (
     twin,
 )
 from app.platform.config import get_settings
-from app.platform.db import get_engine
+from app.platform.db import get_engine, get_session_factory
 from app.platform.logging import configure_logging, get_logger
 from app.platform.orm import Base
 from app.security.auth import validate_security_config
@@ -61,6 +61,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             workers,
         )
     Base.metadata.create_all(bind=get_engine(settings))
+    from app.ai.routing import GlobalResourceReservationManager
+
+    recovered = GlobalResourceReservationManager(
+        session_factory=get_session_factory(settings)
+    ).recover_stale_process_leases()
+    if recovered:
+        _log.info("recovered %s stale global resource reservations on startup", recovered)
     _log.info("orbit-x api started (env=%s, version=%s)", settings.env, __version__)
     yield
     _log.info("orbit-x api stopped")

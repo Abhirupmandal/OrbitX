@@ -20,7 +20,13 @@ from app.ai.formation import (
     TaskDefinition,
     TeamFormationStrategy,
 )
-from app.ai.routing import HardwareBudget, ModelRegistry, RoutingStrategy, clamp_hardware_budget
+from app.ai.routing import (
+    GlobalResourceReservationManager,
+    HardwareBudget,
+    ModelRegistry,
+    RoutingStrategy,
+    clamp_hardware_budget,
+)
 from app.ai.service import AiService
 from app.api.dependencies import get_application, get_db, get_twin_service
 from app.api.routers.ai import get_ai_service
@@ -30,6 +36,7 @@ from app.approvals.service import ApprovalService
 from app.domain.enums import EventSeverity, EventSubsystem, EventType
 from app.domain.mission import Mission, MissionConstraints, MissionGoal
 from app.platform import orm
+from app.platform.db import get_session_factory
 from app.platform.events import utc_now_iso
 from app.platform.ids import new_ulid
 from app.security import AuthenticatedOperator, OperatorRole, require_roles
@@ -137,6 +144,8 @@ def run_orchestration(
         else RoutingStrategy.RESOURCE_CONSTRAINED
     )
 
+    global_mgr = GlobalResourceReservationManager(session_factory=get_session_factory(app.settings))
+
     orch = MultiAgentOrchestrator(
         tool_registry=app.registry,
         agent_registry=ControlledAgentRegistry(),
@@ -155,6 +164,7 @@ def run_orchestration(
         routing_strategy=resolved_routing_strategy,
         hardware_budget=effective_budget if req.hardware_budget is not None else None,
         requested_hardware_budget=requested_budget_dict,
+        global_resource_manager=global_mgr,
     )
 
     proposal = ApprovalService.persist_proposal(session, proposal)

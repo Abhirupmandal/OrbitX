@@ -38,6 +38,8 @@ from app.ai.formation.specialists import SpecialistRunner
 from app.ai.formation.task_graph import TaskDependencyGraph, TaskGraphValidationError
 from app.ai.model import OllamaModelAdapter
 from app.ai.routing import (
+    GlobalReservationResult,
+    GlobalResourceReservationManager,
     HardwareBudget,
     HardwareBudgetEnforcer,
     ModelInferenceTrace,
@@ -95,6 +97,7 @@ class MultiAgentOrchestrator:
         routing_strategy: RoutingStrategy = RoutingStrategy.RESOURCE_CONSTRAINED,
         hardware_budget: HardwareBudget | None = None,
         requested_hardware_budget: dict | None = None,
+        global_resource_manager: GlobalResourceReservationManager | None = None,
     ) -> tuple[OrchestrationRunTrace, DecisionProposal]:
         t0 = time.perf_counter()
         res_budget = budget or ResourceBudget()
@@ -260,11 +263,37 @@ class MultiAgentOrchestrator:
                             )
                         )
 
-            # Bounded parallel execution with HardwareBudgetEnforcer reservation/release
+            # Bounded parallel execution with HardwareBudgetEnforcer + GlobalResourceReservationManager
             reservations = {}
+            global_reservations: dict[str, GlobalReservationResult] = {}
             if enable_model_routing:
                 for t in batch:
-                    reservations[t.task_id] = enforcer.try_reserve(estimated_tokens=t.token_budget)
+                    per_run_resv = enforcer.try_reserve(estimated_tokens=t.token_budget)
+                    reservations[t.task_id] = per_run_resv
+                    if global_resource_manager is not None and per_run_resv.granted:
+                        dec_t = model_assignments.get(t.assigned_agent_id)
+                        if (
+                            dec_t is not None
+                            and dec_t.selected_provider not in {None, "deterministic_fallback"}
+                            and dec_t.selected_model_id
+                        ):
+                            mdef_t = active_model_registry.get(dec_t.selected_model_id)
+                            eff_t = (
+                                hw_budget.max_inference_time_s
+                                if (
+                                    enable_live_local_models
+                                    and t.assigned_agent_id == "agent.mission_reasoning"
+                                )
+                                else min(t.timeout_s, hw_budget.max_inference_time_s)
+                            )
+                            global_reservations[t.task_id] = global_resource_manager.try_reserve(
+                                owner_id=run_id,
+                                model_id=dec_t.selected_model_id,
+                                provider=dec_t.selected_provider,
+                                vram_mb=mdef_t.estimated_vram_mb if mdef_t else 0,
+                                ram_mb=mdef_t.estimated_ram_mb if mdef_t else 0,
+                                lifetime_s=eff_t + 5.0,
+                            )
 
             pool = ThreadPoolExecutor(max_workers=min(len(batch), res_budget.max_parallel_tasks))
             try:
@@ -277,6 +306,8 @@ class MultiAgentOrchestrator:
                     task_adapter = None
                     task_provider = "deterministic_fallback"
                     resv = reservations.get(t.task_id)
+                    g_resv = global_reservations.get(t.task_id)
+                    global_granted = g_resv is None or g_resv.granted
                     effective_timeout = (
                         hw_budget.max_inference_time_s
                         if (
@@ -296,6 +327,7 @@ class MultiAgentOrchestrator:
                         and t.assigned_agent_id == "agent.mission_reasoning"
                         and resv is not None
                         and resv.granted
+                        and global_granted
                     ):
                         dec = model_assignments.get(t.assigned_agent_id)
                         if dec and dec.selected_provider == "ollama" and dec.selected_model_id:
@@ -412,18 +444,30 @@ class MultiAgentOrchestrator:
                                 exec_bnd = "IN_PROCESS_THREAD"
 
                             budget_after = enforcer.release(resv, actual_tokens=actual_tok)
+                            g_resv = global_reservations.get(t.task_id)
+                            g_rel_outcome: str | None = None
+                            if g_resv is not None and g_resv.granted and global_resource_manager is not None:
+                                g_rel_outcome = global_resource_manager.release(
+                                    g_resv.reservation_id,
+                                    outcome="RELEASED" if trace_status == "SUCCESS" else trace_status,
+                                )
+                            g_denied = g_resv is not None and not g_resv.granted
                             dec = model_assignments.get(t.assigned_agent_id)
                             fb_used = (
                                 (not resv.granted)
+                                or g_denied
                                 or (trace_status == "TIMEOUT")
                                 or bool(mi.get("fallback_used")) if mi is not None else False
                             ) or (
                                 (not resv.granted)
+                                or g_denied
                                 or (trace_status == "TIMEOUT")
                                 or (dec.used_deterministic_fallback if dec else True)
                                 or bool(assignment_fallback_reason)
                             )
-                            use_det_fb = (not resv.granted) or (trace_status == "TIMEOUT") or (dec is None)
+                            use_det_fb = (
+                                (not resv.granted) or g_denied or (trace_status == "TIMEOUT") or (dec is None)
+                            )
                             model_id = (
                                 "orbitx-deterministic-baseline"
                                 if use_det_fb
@@ -439,6 +483,8 @@ class MultiAgentOrchestrator:
                                 mem_src = "ESTIMATED" if mdef else "UNAVAILABLE"
                             if not resv.granted and trace_status == "SUCCESS":
                                 term_out = "BUDGET_DENIED"
+                            elif g_denied and trace_status == "SUCCESS":
+                                term_out = "GLOBAL_CAPACITY_DENIED"
                             model_traces.append(
                                 ModelInferenceTrace(
                                     trace_id=new_ulid(),
@@ -463,6 +509,7 @@ class MultiAgentOrchestrator:
                                     fallback_used=fb_used,
                                     fallback_reason=(
                                         resv.exhaustion_reason
+                                        or (g_resv.denial_reason if g_resv and not g_resv.granted else None)
                                         or (mi.get("fallback_reason") if mi else None)
                                         or (failure_reason if trace_status == "TIMEOUT" else None)
                                         or assignment_fallback_reason
@@ -473,10 +520,21 @@ class MultiAgentOrchestrator:
                                     effective_budget=hw_budget.model_dump(mode="json"),
                                     budget_before=resv.budget_before,
                                     budget_after=budget_after,
+                                    global_reservation_id=g_resv.reservation_id if g_resv else None,
+                                    global_capacity=g_resv.capacity if g_resv else None,
+                                    global_reserved_before=g_resv.reserved_before if g_resv else None,
+                                    global_reserved_after=g_resv.reserved_after if g_resv else None,
+                                    global_reservation_outcome=(
+                                        g_resv.outcome if g_resv else "NOT_REQUIRED"
+                                    ),
+                                    global_denial_reason=(
+                                        g_resv.denial_reason if g_resv and not g_resv.granted else None
+                                    ),
+                                    global_release_outcome=g_rel_outcome,
                                     status=(
                                         "FALLBACK"
                                         if (
-                                            (not resv.granted or (mi and mi.get("fallback_used")))
+                                            (not resv.granted or g_denied or (mi and mi.get("fallback_used")))
                                             and trace_status == "SUCCESS"
                                         )
                                         else trace_status

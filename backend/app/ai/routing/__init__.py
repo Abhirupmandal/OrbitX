@@ -33,6 +33,11 @@ from app.ai.routing.experiments import (
     check_lora_qlora_feasibility,
     run_quantization_comparison,
 )
+from app.ai.routing.global_governance import (
+    GlobalReservationResult,
+    GlobalResourceLimits,
+    GlobalResourceReservationManager,
+)
 from app.ai.routing.registry import ModelRegistry
 from app.ai.routing.router import AdaptiveModelRouter
 
@@ -49,6 +54,9 @@ __all__ = [
     "run_in_isolated_process",
     "DatasetPipeline",
     "DatasetSplit",
+    "GlobalReservationResult",
+    "GlobalResourceLimits",
+    "GlobalResourceReservationManager",
     "HardwareBudget",
     "HardwareBudgetEnforcer",
     "LlamaCppModelAdapter",
