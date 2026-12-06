@@ -117,12 +117,18 @@ def test_global_reservation_1_to_13_lifecycle_limits_and_recovery() -> None:
     assert r_ab.granted is True
     assert mgr.snapshot(now_epoch=206.0)["active_reservations"] == 0
 
-    # 13: Process restart recovers stale leases from prior PID
+    # 13: Dead process recovery recovers stale leases from dead PID (never live PIDs)
     r_pid = mgr.try_reserve(
-        owner_id="old-proc", model_id="m", provider="ollama", vram_mb=500, ram_mb=500, now_epoch=300.0
+        owner_id="old-proc",
+        model_id="m",
+        provider="ollama",
+        vram_mb=500,
+        ram_mb=500,
+        now_epoch=300.0,
+        owner_pid=999999,
     )
     assert r_pid.granted is True
-    recovered = mgr.recover_stale_process_leases(current_pid=999999, now_epoch=301.0)
+    recovered = mgr.recover_stale_process_leases(now_epoch=301.0)
     assert recovered == 1
     assert mgr.snapshot(now_epoch=301.0)["active_reservations"] == 0
 
@@ -162,9 +168,9 @@ def test_global_concurrency_4_and_14_db_backed_no_oversubscription(tmp_path, mon
         grants = list(pool.map(_contend, range(4)))
     assert sum(1 for g in grants if g) == 2
 
-    # Verify DB crash recovery on startup cleans up those 2 un-released leases
-    recovered = GlobalResourceReservationManager(limits=limits, session_factory=factory).recover_stale_process_leases(
-        current_pid=888888
+    # Verify DB expiration recovery cleans up those 2 leases once TTL passes
+    recovered = GlobalResourceReservationManager(limits=limits, session_factory=factory).recover_stale_leases(
+        now_epoch=9_999_999_999.0
     )
     assert recovered == 2
 
